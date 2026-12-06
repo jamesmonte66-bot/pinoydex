@@ -1,280 +1,858 @@
 
+<?php
+require_once __DIR__ . '/config/database.php';
+?>
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>About PinoyDex | Philippine Reef Fish Biodiversity Database</title>
+    <meta name="description"
+          content="Learn about PinoyDex, a Philippine Reef Fish Biodiversity Database dedicated to documenting and presenting Philippine marine biodiversity.">
+
+    <title>About PinoyDex | Philippine Reef Fish Database</title>
 
     <link rel="stylesheet" href="assets/css/style.css">
 
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+
+    <link rel="preconnect"
+          href="https://fonts.gstatic.com"
+          crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+          rel="stylesheet">
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest" defer></script>
+
     <style>
-        body {
-            background: #f3f8fb;
-            color: #17384b;
+
+        /* ======================================
+           1. GLOBAL DESIGN
+        ====================================== */
+
+        :root {
+            --ocean-dark: #071e2d;
+            --ocean-navy: #0b3c49;
+            --teal: #0d9488;
+            --teal-dark: #0f766e;
+            --aqua: #5eead4;
+
+            --surface: #f4f8fa;
+            --white: #ffffff;
+
+            --text: #183744;
+            --muted: #647884;
+            --border: #e0e9ed;
         }
 
-        /* HERO SECTION */
+        * {
+            box-sizing: border-box;
+        }
 
-        .about-hero {
+        body.pd-about {
+            margin: 0;
+            background: var(--surface);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .pd-about h1,
+        .pd-about h2,
+        .pd-about h3,
+        .pd-about p {
+            margin-top: 0;
+        }
+
+        .pd-container {
+            width: min(1200px, calc(100% - 64px));
+            margin: auto;
+        }
+
+        /* ======================================
+           2. NAVIGATION BAR
+        ====================================== */
+
+        .pd-header {
+            position: sticky;
+            top: 0;
+            z-index: 1000;
+            background: rgba(255,255,255,.97);
+            border-bottom: 1px solid var(--border);
+            backdrop-filter: blur(15px);
+        }
+
+        .pd-navbar {
+            min-height: 82px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 25px;
+        }
+
+        .pd-brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            text-decoration: none;
+        }
+
+        .pd-brand-icon {
+            width: 46px;
+            height: 46px;
+            display: grid;
+            place-items: center;
+            background: var(--ocean-navy);
+            color: var(--aqua);
+            border-radius: 13px;
+        }
+
+        .pd-brand-icon svg {
+            width: 27px;
+            height: 27px;
+        }
+
+        .pd-brand-name {
+            color: var(--ocean-dark);
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 25px;
+            font-weight: 800;
+            letter-spacing: -1px;
+        }
+
+        .pd-brand-name span {
+            color: var(--teal);
+        }
+
+        .pd-brand-caption {
+            display: block;
+            color: var(--muted);
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            margin-top: 3px;
+        }
+
+        .pd-nav {
+            display: flex;
+            align-items: center;
+            gap: 30px;
+        }
+
+        .pd-nav a {
+            position: relative;
+            color: var(--muted);
+            font-size: 13px;
+            font-weight: 600;
+            text-decoration: none;
+            transition: .2s ease;
+        }
+
+        .pd-nav a:hover,
+        .pd-nav a.active {
+            color: var(--teal-dark);
+        }
+
+        .pd-nav a.active::after {
+            content: "";
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: -13px;
+            height: 3px;
+            background: var(--teal);
+            border-radius: 3px;
+        }
+
+        .pd-nav .pd-admin {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 12px 17px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+        }
+
+        .pd-nav .pd-admin:hover {
+            background: #e7f5f1;
+        }
+
+        .pd-admin svg {
+            width: 17px;
+            height: 17px;
+        }
+
+        .pd-menu-toggle {
+            display: none;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 14px;
+            background: white;
+            color: var(--ocean-dark);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            cursor: pointer;
+        }
+
+        /* ======================================
+           3. HERO SECTION
+        ====================================== */
+
+        .pd-about-hero {
+            position: relative;
+            min-height: 420px;
+            display: flex;
+            align-items: center;
+            overflow: hidden;
+
             background:
                 linear-gradient(
-                    120deg,
-                    rgba(6, 43, 67, 0.96),
-                    rgba(8, 126, 155, 0.86)
+                    100deg,
+                    rgba(7,30,45,.96),
+                    rgba(7,30,45,.82),
+                    rgba(7,30,45,.45)
                 ),
                 url("assets/images/reef.jpg") center/cover no-repeat;
 
-            padding: 85px 20px;
-            text-align: center;
-            color: white;
+            background-color: var(--ocean-dark);
         }
 
-        .about-hero .eyebrow {
-            color: #6ce9dc;
-            letter-spacing: 3px;
-            font-size: 12px;
-            font-weight: 800;
-            text-transform: uppercase;
+        .pd-hero-content {
+            position: relative;
+            z-index: 2;
+            padding: 85px 0;
         }
 
-        .about-hero h1 {
-            font-size: clamp(36px, 5vw, 50px);
-            margin: 15px 0;
+        .pd-eyebrow {
+            display: inline-flex;
+            align-items: center;
+            gap: 9px;
+            color: var(--aqua);
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            margin-bottom: 20px;
         }
 
-        .about-hero p {
+        .pd-eyebrow svg {
+            width: 18px;
+            height: 18px;
+        }
+
+        .pd-about-hero h1 {
             max-width: 750px;
-            margin: auto;
-            color: #e0f3f7;
-            font-size: 17px;
-            line-height: 1.9;
+            color: white;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: clamp(38px, 5vw, 58px);
+            font-weight: 800;
+            letter-spacing: -2px;
+            line-height: 1.2;
+            margin-bottom: 20px;
         }
 
-        /* MAIN CONTAINER */
-
-        .about-container {
-            max-width: 1150px;
-            margin: 55px auto;
-            padding: 0 25px;
+        .pd-about-hero h1 span {
+            color: var(--aqua);
         }
 
-        /* CONTENT CARDS */
-
-        .about-card {
-            background: white;
-            padding: 35px;
-            border-radius: 16px;
-            border: 1px solid #e3edf2;
-            box-shadow: 0 8px 25px rgba(6, 43, 67, 0.05);
-            margin-bottom: 28px;
-        }
-
-        .about-card h2 {
-            color: #062b43;
-            font-size: 25px;
-            margin-bottom: 18px;
-        }
-
-        .about-card p {
-            color: #607888;
+        .pd-about-hero p {
+            max-width: 700px;
+            color: #d1e2e8;
             font-size: 15px;
             line-height: 1.9;
-            margin-bottom: 15px;
-        }
-
-        .about-card p:last-child {
             margin-bottom: 0;
         }
 
-        /* HIGHLIGHT */
+        /* ======================================
+           4. BREADCRUMB
+        ====================================== */
 
-        .about-highlight {
-            border-left: 5px solid #12b8b0;
-            background: #eaf9f7;
-            padding: 22px 25px;
-            border-radius: 8px;
-            margin-top: 22px;
-        }
-
-        .about-highlight p {
-            color: #245b62;
-            margin: 0;
-        }
-
-        /* FEATURE GRID */
-
-        .feature-grid {
-            display: grid;
-            grid-template-columns: repeat(
-                auto-fit,
-                minmax(230px, 1fr)
-            );
-            gap: 20px;
-            margin-top: 25px;
-        }
-
-        .feature-card {
-            background: #f6fafc;
-            padding: 25px;
-            border: 1px solid #e5eef2;
-            border-radius: 13px;
-            transition: 0.25s ease;
-        }
-
-        .feature-card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 12px 25px rgba(6, 43, 67, 0.08);
-            border-color: #a8e5df;
-        }
-
-        .feature-icon {
-            width: 48px;
-            height: 48px;
+        .pd-breadcrumb {
             display: flex;
             align-items: center;
-            justify-content: center;
-            background: #dff7f5;
-            color: #087e9b;
-            border-radius: 12px;
-            font-size: 23px;
-            margin-bottom: 18px;
+            gap: 9px;
+            color: #bdd0d8;
+            font-size: 12px;
+            margin-bottom: 28px;
         }
 
-        .feature-card h3 {
-            color: #073b5c;
-            font-size: 17px;
+        .pd-breadcrumb a {
+            color: white;
+            text-decoration: none;
+        }
+
+        .pd-breadcrumb a:hover {
+            color: var(--aqua);
+        }
+
+        .pd-breadcrumb svg {
+            width: 14px;
+            height: 14px;
+        }
+
+        .pd-breadcrumb span {
+            color: var(--aqua);
+        }
+
+        /* ======================================
+           5. MAIN CONTENT
+        ====================================== */
+
+        .pd-main {
+            padding: 65px 0 80px;
+        }
+
+        .pd-section-heading {
+            margin-bottom: 27px;
+        }
+
+        .pd-section-heading h2 {
+            color: var(--ocean-dark);
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 27px;
+            font-weight: 800;
+            letter-spacing: -.7px;
             margin-bottom: 10px;
         }
 
-        .feature-card p {
-            color: #718795;
+        .pd-section-heading p {
+            max-width: 750px;
+            color: var(--muted);
+            font-size: 13px;
+            line-height: 1.8;
+            margin-bottom: 0;
+        }
+
+        .pd-content-card {
+            background: white;
+            border: 1px solid var(--border);
+            border-radius: 15px;
+            padding: 34px;
+            margin-bottom: 25px;
+            box-shadow: 0 5px 20px rgba(7,30,45,.035);
+        }
+
+        .pd-content-card h2 {
+            color: var(--ocean-dark);
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 21px;
+            font-weight: 800;
+            margin-bottom: 17px;
+        }
+
+        .pd-content-card p {
+            color: #607784;
             font-size: 14px;
+            line-height: 1.95;
+            margin-bottom: 15px;
+        }
+
+        .pd-content-card p:last-child {
+            margin-bottom: 0;
+        }
+
+        /* ======================================
+           6. ABOUT HIGHLIGHT
+        ====================================== */
+
+        .pd-highlight {
+            display: flex;
+            align-items: flex-start;
+            gap: 15px;
+            padding: 23px;
+            margin-top: 25px;
+            background: #eaf5f3;
+            border: 1px solid #d7eae5;
+            border-radius: 11px;
+        }
+
+        .pd-highlight-icon {
+            width: 39px;
+            height: 39px;
+            display: grid;
+            place-items: center;
+            flex-shrink: 0;
+            background: white;
+            color: var(--teal-dark);
+            border-radius: 10px;
+        }
+
+        .pd-highlight-icon svg {
+            width: 21px;
+            height: 21px;
+        }
+
+        .pd-highlight p {
+            color: #355f63;
+            font-size: 13px;
+            line-height: 1.85;
+            margin: 0;
+        }
+
+        /* ======================================
+           7. PURPOSE SECTION
+        ====================================== */
+
+        .pd-purpose-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 18px;
+            margin-top: 25px;
+        }
+
+        .pd-purpose-item {
+            padding: 22px;
+            background: #f5f9fa;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+        }
+
+        .pd-purpose-item svg {
+            width: 25px;
+            height: 25px;
+            color: var(--teal);
+            margin-bottom: 15px;
+        }
+
+        .pd-purpose-item h3 {
+            color: var(--ocean-dark);
+            font-size: 14px;
+            font-weight: 700;
+            margin-bottom: 9px;
+        }
+
+        .pd-purpose-item p {
+            color: var(--muted);
+            font-size: 12px;
             line-height: 1.8;
             margin: 0;
         }
 
-        /* DATABASE INFORMATION */
+        /* ======================================
+           8. WEBSITE FEATURES
+        ====================================== */
 
-        .database-list {
+        .pd-feature-grid {
             display: grid;
-            grid-template-columns: repeat(
-                auto-fit,
-                minmax(200px, 1fr)
-            );
-            gap: 15px;
-            margin-top: 22px;
+            grid-template-columns: repeat(3, minmax(0,1fr));
+            gap: 20px;
+            margin-top: 25px;
         }
 
-        .database-item {
-            background: #f3f8fb;
-            padding: 18px;
-            border-radius: 10px;
-            border: 1px solid #e3edf2;
+        .pd-feature-card {
+            padding: 25px;
+            background: #f7fafb;
+            border: 1px solid var(--border);
+            border-radius: 13px;
+            transition: .25s ease;
         }
 
-        .database-item strong {
-            display: block;
-            color: #087e9b;
+        .pd-feature-card:hover {
+            transform: translateY(-5px);
+            border-color: #9bd8ce;
+            box-shadow: 0 10px 25px rgba(7,30,45,.06);
+        }
+
+        .pd-feature-icon {
+            width: 48px;
+            height: 48px;
+            display: grid;
+            place-items: center;
+            background: #e0f3ef;
+            color: var(--teal-dark);
+            border-radius: 12px;
+            margin-bottom: 18px;
+        }
+
+        .pd-feature-icon svg {
+            width: 24px;
+            height: 24px;
+            stroke-width: 1.8;
+        }
+
+        .pd-feature-card h3 {
+            color: var(--ocean-dark);
             font-size: 15px;
-            margin-bottom: 5px;
+            font-weight: 700;
+            margin-bottom: 10px;
         }
 
-        .database-item span {
-            color: #718795;
+        .pd-feature-card p {
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.85;
+            margin: 0;
+        }
+
+        /* ======================================
+           9. DATABASE STRUCTURE
+        ====================================== */
+
+        .pd-database-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0,1fr));
+            gap: 15px;
+            margin-top: 25px;
+        }
+
+        .pd-database-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 13px;
+            padding: 19px;
+            background: #f6f9fa;
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            transition: .2s ease;
+        }
+
+        .pd-database-item:hover {
+            border-color: #a8dcd3;
+            background: #f0f9f7;
+        }
+
+        .pd-database-icon {
+            width: 37px;
+            height: 37px;
+            display: grid;
+            place-items: center;
+            flex-shrink: 0;
+            background: white;
+            color: var(--teal-dark);
+            border-radius: 9px;
+        }
+
+        .pd-database-icon svg {
+            width: 19px;
+            height: 19px;
+        }
+
+        .pd-database-item strong {
+            display: block;
+            color: var(--ocean-dark);
             font-size: 13px;
+            margin-bottom: 6px;
         }
 
-        /* FOOTER */
+        .pd-database-item span {
+            display: block;
+            color: var(--muted);
+            font-size: 11px;
+            line-height: 1.6;
+        }
 
-        .about-footer {
-            background: #062b43;
-            color: #d6e8ef;
-            text-align: center;
-            padding: 30px 20px;
+        /* ======================================
+           10. RESEARCH REFERENCES
+        ====================================== */
+
+        .pd-reference-panel {
+            display: flex;
+            align-items: flex-start;
+            gap: 15px;
+            padding: 23px;
+            background: #f3f7fa;
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            margin-top: 20px;
+        }
+
+        .pd-reference-panel svg {
+            width: 24px;
+            height: 24px;
+            flex-shrink: 0;
+            color: var(--teal-dark);
+        }
+
+        .pd-reference-panel h3 {
+            color: var(--ocean-dark);
             font-size: 14px;
+            margin-bottom: 8px;
         }
 
-        /* RESPONSIVE */
+        .pd-reference-panel p {
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.85;
+            margin: 0;
+        }
 
-        @media (max-width: 600px) {
+        /* ======================================
+           11. FOOTER
+        ====================================== */
 
-            .about-hero {
-                padding: 60px 20px;
+        .pd-footer {
+            padding: 30px 0;
+            background: var(--ocean-dark);
+            color: #a9bec8;
+        }
+
+        .pd-footer-content {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 20px;
+        }
+
+        .pd-footer-content p {
+            font-size: 12px;
+            margin: 0;
+        }
+
+        .pd-footer-brand {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .pd-footer-brand svg {
+            width: 18px;
+            height: 18px;
+            color: var(--aqua);
+        }
+
+        /* ======================================
+           12. RESPONSIVE DESIGN
+        ====================================== */
+
+        @media (max-width: 950px) {
+
+            .pd-menu-toggle {
+                display: flex;
             }
 
-            .about-hero p {
-                font-size: 15px;
+            .pd-navbar {
+                flex-wrap: wrap;
+                padding: 15px 0;
             }
 
-            .about-container {
-                margin: 30px auto;
-                padding: 0 15px;
+            .pd-nav {
+                display: none;
+                flex-basis: 100%;
+                flex-direction: column;
+                align-items: stretch;
+                gap: 20px;
+                padding: 15px 0;
             }
 
-            .about-card {
-                padding: 23px;
+            .pd-nav.is-open {
+                display: flex;
             }
 
-            .about-card h2 {
-                font-size: 22px;
+            .pd-nav a.active::after {
+                display: none;
             }
 
-            .feature-grid {
+            .pd-feature-grid {
+                grid-template-columns: repeat(2, minmax(0,1fr));
+            }
+
+            .pd-database-grid {
+                grid-template-columns: repeat(2, minmax(0,1fr));
+            }
+
+        }
+
+        @media (max-width: 650px) {
+
+            .pd-container {
+                width: calc(100% - 36px);
+            }
+
+            .pd-about-hero {
+                min-height: 370px;
+            }
+
+            .pd-hero-content {
+                padding: 65px 0;
+            }
+
+            .pd-about-hero h1 {
+                font-size: 38px;
+            }
+
+            .pd-main {
+                padding: 40px 0 55px;
+            }
+
+            .pd-content-card {
+                padding: 24px;
+            }
+
+            .pd-purpose-grid {
                 grid-template-columns: 1fr;
             }
+
+            .pd-feature-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .pd-database-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .pd-section-heading h2 {
+                font-size: 23px;
+            }
+
+            .pd-footer-content {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+
         }
+
+        @media (prefers-reduced-motion: reduce) {
+
+            .pd-about * {
+                transition: none !important;
+                animation: none !important;
+            }
+
+        }
+
     </style>
 
 </head>
 
-<body>
+<body class="pd-about">
 
-<!-- NAVIGATION BAR -->
+<!-- ======================================
+     NAVIGATION BAR
+====================================== -->
 
-<header class="navbar">
+<header class="pd-header">
 
-    <a href="index.php" class="logo">
-        Pinoy<span>Dex</span>
-    </a>
+    <div class="pd-container pd-navbar">
 
-    <nav>
-        <a href="index.php">Home</a>
-        <a href="species.php">Explore Species</a>
-        <a href="statistics.php">Statistics</a>
-        <a href="about.php" class="active">About</a>
-        <a href="admin/login.php" class="admin-link">Admin</a>
-    </nav>
+        <a href="index.php" class="pd-brand">
+
+            <div class="pd-brand-icon">
+                <i data-lucide="fish"></i>
+            </div>
+
+            <div>
+
+                <div class="pd-brand-name">
+                    Pinoy<span>Dex</span>
+                </div>
+
+                <small class="pd-brand-caption">
+                    PHILIPPINE REEF FISH DATABASE
+                </small>
+
+            </div>
+
+        </a>
+
+        <button
+            type="button"
+            class="pd-menu-toggle"
+            id="menuToggle"
+            aria-label="Toggle navigation"
+            aria-controls="mainNav"
+            aria-expanded="false"
+        >
+
+            <span id="menuLabel">Menu</span>
+
+            <i data-lucide="menu"></i>
+
+        </button>
+
+        <nav class="pd-nav"
+             id="mainNav"
+             aria-label="Main navigation">
+
+            <a href="index.php">Home</a>
+
+            <a href="species.php">Explore Species</a>
+
+            <a href="statistics.php">Statistics</a>
+
+            <a href="about.php"
+               class="active"
+               aria-current="page">
+                About
+            </a>
+
+            <a href="admin/login.php" class="pd-admin">
+                <i data-lucide="shield-check"></i>
+                Admin Login
+            </a>
+
+        </nav>
+
+    </div>
 
 </header>
 
-<!-- HERO SECTION -->
+<!-- ======================================
+     HERO SECTION
+====================================== -->
 
-<section class="about-hero">
+<section class="pd-about-hero">
 
-    <span class="eyebrow">Philippine Marine Biodiversity</span>
+    <div class="pd-container pd-hero-content">
 
-    <h1>About PinoyDex</h1>
+        <div class="pd-breadcrumb">
 
-    <p>
-        A digital biodiversity database dedicated to documenting,
-        organizing, and presenting information about reef fish
-        found in Philippine waters.
-    </p>
+            <a href="index.php">Home</a>
+
+            <i data-lucide="chevron-right"></i>
+
+            <span>About</span>
+
+        </div>
+
+        <div class="pd-eyebrow">
+
+            <i data-lucide="waves"></i>
+
+            PHILIPPINE MARINE BIODIVERSITY
+
+        </div>
+
+        <h1>
+            Discover the Story Behind
+            <span>PinoyDex</span>
+        </h1>
+
+        <p>
+            A digital biodiversity database dedicated to documenting,
+            organizing, and presenting information about reef fish
+            found in Philippine waters.
+        </p>
+
+    </div>
 
 </section>
 
-<!-- MAIN CONTENT -->
+<!-- ======================================
+     MAIN CONTENT
+====================================== -->
 
-<main class="about-container">
+<main class="pd-container pd-main">
 
     <!-- ABOUT PINOYDEX -->
 
-    <section class="about-card">
+    <section class="pd-content-card">
 
-        <h2>What is PinoyDex?</h2>
+        <div class="pd-section-heading">
+
+            <h2>What is PinoyDex?</h2>
+
+            <p>
+                An organized digital reference for Philippine reef fish
+                biodiversity.
+            </p>
+
+        </div>
 
         <p>
             PinoyDex is a Philippine Reef Fish Biodiversity Database
@@ -292,21 +870,36 @@
             geographic distribution records, and associated images.
         </p>
 
-        <div class="about-highlight">
+        <div class="pd-highlight">
+
+            <div class="pd-highlight-icon">
+                <i data-lucide="lightbulb"></i>
+            </div>
+
             <p>
                 PinoyDex aims to make information about Philippine
                 reef fish more accessible while supporting awareness
                 and appreciation of the country's marine biodiversity.
             </p>
+
         </div>
 
     </section>
 
     <!-- PURPOSE -->
 
-    <section class="about-card">
+    <section class="pd-content-card">
 
-        <h2>Our Purpose</h2>
+        <div class="pd-section-heading">
+
+            <h2>Our Purpose</h2>
+
+            <p>
+                Making Philippine reef fish information easier to
+                discover, understand, and explore.
+            </p>
+
+        </div>
 
         <p>
             The primary purpose of PinoyDex is to provide a centralized
@@ -327,24 +920,73 @@
             and conservation of aquatic ecosystems.
         </p>
 
+        <div class="pd-purpose-grid">
+
+            <div class="pd-purpose-item">
+
+                <i data-lucide="book-open"></i>
+
+                <h3>Knowledge Access</h3>
+
+                <p>
+                    Provide an organized reference for learning
+                    about Philippine reef fish.
+                </p>
+
+            </div>
+
+            <div class="pd-purpose-item">
+
+                <i data-lucide="search"></i>
+
+                <h3>Easy Discovery</h3>
+
+                <p>
+                    Help users search and explore species
+                    information efficiently.
+                </p>
+
+            </div>
+
+            <div class="pd-purpose-item">
+
+                <i data-lucide="leaf"></i>
+
+                <h3>Biodiversity Awareness</h3>
+
+                <p>
+                    Encourage appreciation of marine life
+                    and aquatic ecosystems.
+                </p>
+
+            </div>
+
+        </div>
+
     </section>
 
     <!-- WEBSITE FEATURES -->
 
-    <section class="about-card">
+    <section class="pd-content-card">
 
-        <h2>Website Features</h2>
+        <div class="pd-section-heading">
 
-        <p>
-            PinoyDex provides several features designed to make
-            Philippine reef fish information accessible and organized.
-        </p>
+            <h2>Website Features</h2>
 
-        <div class="feature-grid">
+            <p>
+                Explore the tools and functions available
+                throughout the PinoyDex platform.
+            </p>
 
-            <div class="feature-card">
+        </div>
 
-                <div class="feature-icon">🐠</div>
+        <div class="pd-feature-grid">
+
+            <article class="pd-feature-card">
+
+                <div class="pd-feature-icon">
+                    <i data-lucide="fish"></i>
+                </div>
 
                 <h3>Species Directory</h3>
 
@@ -354,11 +996,13 @@
                     common names, and scientific names.
                 </p>
 
-            </div>
+            </article>
 
-            <div class="feature-card">
+            <article class="pd-feature-card">
 
-                <div class="feature-icon">🔎</div>
+                <div class="pd-feature-icon">
+                    <i data-lucide="search"></i>
+                </div>
 
                 <h3>Search and Filtering</h3>
 
@@ -368,11 +1012,13 @@
                     using family and conservation status filters.
                 </p>
 
-            </div>
+            </article>
 
-            <div class="feature-card">
+            <article class="pd-feature-card">
 
-                <div class="feature-icon">📚</div>
+                <div class="pd-feature-icon">
+                    <i data-lucide="book-open"></i>
+                </div>
 
                 <h3>Species Information</h3>
 
@@ -382,11 +1028,13 @@
                     distribution records, and image credits.
                 </p>
 
-            </div>
+            </article>
 
-            <div class="feature-card">
+            <article class="pd-feature-card">
 
-                <div class="feature-icon">📊</div>
+                <div class="pd-feature-icon">
+                    <i data-lucide="chart-no-axes-combined"></i>
+                </div>
 
                 <h3>Biodiversity Statistics</h3>
 
@@ -396,11 +1044,13 @@
                     regions, and conservation categories.
                 </p>
 
-            </div>
+            </article>
 
-            <div class="feature-card">
+            <article class="pd-feature-card">
 
-                <div class="feature-icon">🗂️</div>
+                <div class="pd-feature-icon">
+                    <i data-lucide="database"></i>
+                </div>
 
                 <h3>Administrative Management</h3>
 
@@ -410,11 +1060,13 @@
                     classification information.
                 </p>
 
-            </div>
+            </article>
 
-            <div class="feature-card">
+            <article class="pd-feature-card">
 
-                <div class="feature-icon">🌊</div>
+                <div class="pd-feature-icon">
+                    <i data-lucide="waves"></i>
+                </div>
 
                 <h3>Marine Biodiversity Awareness</h3>
 
@@ -424,7 +1076,7 @@
                     fish and marine biodiversity.
                 </p>
 
-            </div>
+            </article>
 
         </div>
 
@@ -432,9 +1084,18 @@
 
     <!-- DATABASE INFORMATION -->
 
-    <section class="about-card">
+    <section class="pd-content-card">
 
-        <h2>About the Database</h2>
+        <div class="pd-section-heading">
+
+            <h2>About the Database</h2>
+
+            <p>
+                A relational database structure that organizes
+                species information and associated classifications.
+            </p>
+
+        </div>
 
         <p>
             PinoyDex uses a relational database to organize
@@ -444,47 +1105,134 @@
             and geographic regions.
         </p>
 
-        <div class="database-list">
+        <div class="pd-database-grid">
 
-            <div class="database-item">
-                <strong>Species</strong>
-                <span>Species identification and descriptions</span>
+            <div class="pd-database-item">
+
+                <div class="pd-database-icon">
+                    <i data-lucide="fish"></i>
+                </div>
+
+                <div>
+
+                    <strong>Species</strong>
+
+                    <span>
+                        Species identification and descriptions
+                    </span>
+
+                </div>
+
             </div>
 
-            <div class="database-item">
-                <strong>Family</strong>
-                <span>Taxonomic family classification</span>
+            <div class="pd-database-item">
+
+                <div class="pd-database-icon">
+                    <i data-lucide="network"></i>
+                </div>
+
+                <div>
+
+                    <strong>Family</strong>
+
+                    <span>
+                        Taxonomic family classification
+                    </span>
+
+                </div>
+
             </div>
 
-            <div class="database-item">
-                <strong>Conservation Status</strong>
-                <span>Recorded conservation categories</span>
+            <div class="pd-database-item">
+
+                <div class="pd-database-icon">
+                    <i data-lucide="shield-check"></i>
+                </div>
+
+                <div>
+
+                    <strong>Conservation Status</strong>
+
+                    <span>
+                        Recorded conservation categories
+                    </span>
+
+                </div>
+
             </div>
 
-            <div class="database-item">
-                <strong>Local Name</strong>
-                <span>Commonly used local species names</span>
+            <div class="pd-database-item">
+
+                <div class="pd-database-icon">
+                    <i data-lucide="languages"></i>
+                </div>
+
+                <div>
+
+                    <strong>Local Name</strong>
+
+                    <span>
+                        Commonly used local species names
+                    </span>
+
+                </div>
+
             </div>
 
-            <div class="database-item">
-                <strong>Region</strong>
-                <span>Geographic region references</span>
+            <div class="pd-database-item">
+
+                <div class="pd-database-icon">
+                    <i data-lucide="map"></i>
+                </div>
+
+                <div>
+
+                    <strong>Region</strong>
+
+                    <span>
+                        Geographic region references
+                    </span>
+
+                </div>
+
             </div>
 
-            <div class="database-item">
-                <strong>Species Region</strong>
-                <span>Species-to-region relationships</span>
+            <div class="pd-database-item">
+
+                <div class="pd-database-icon">
+                    <i data-lucide="map-pin"></i>
+                </div>
+
+                <div>
+
+                    <strong>Species Region</strong>
+
+                    <span>
+                        Species-to-region relationships
+                    </span>
+
+                </div>
+
             </div>
 
         </div>
 
     </section>
 
-    <!-- DATA RELIABILITY -->
+    <!-- RESEARCH AND DATA REFERENCES -->
 
-    <section class="about-card">
+    <section class="pd-content-card">
 
-        <h2>Research and Data References</h2>
+        <div class="pd-section-heading">
+
+            <h2>Research and Data References</h2>
+
+            <p>
+                Supporting the responsible presentation of
+                biodiversity information.
+            </p>
+
+        </div>
 
         <p>
             Species information should be supported by reliable
@@ -500,28 +1248,169 @@
             to the cited assessment source.
         </p>
 
-        <div class="about-highlight">
-            <p>
-                <strong>Educational Disclaimer:</strong>
-                PinoyDex is intended for educational and informational
-                purposes. Species records are not a substitute for
-                expert taxonomic identification, official conservation
-                assessments, or professional scientific research.
-            </p>
+        <div class="pd-reference-panel">
+
+            <i data-lucide="info"></i>
+
+            <div>
+
+                <h3>Educational Disclaimer</h3>
+
+                <p>
+                    PinoyDex is intended for educational and
+                    informational purposes. Species records are
+                    not a substitute for expert taxonomic
+                    identification, official conservation
+                    assessments, or professional scientific research.
+                </p>
+
+            </div>
+
         </div>
+
+    </section>
+
+    <!-- FINAL HIGHLIGHT -->
+
+    <section class="pd-highlight">
+
+        <div class="pd-highlight-icon">
+            <i data-lucide="waves"></i>
+        </div>
+
+        <p>
+            <strong>Explore Philippine Marine Biodiversity.</strong>
+            Discover the fascinating reef fish species found
+            in Philippine waters through the PinoyDex database.
+        </p>
 
     </section>
 
 </main>
 
-<!-- FOOTER -->
+<!-- ======================================
+     FOOTER
+====================================== -->
 
-<footer class="about-footer">
+<footer class="pd-footer">
 
-    &copy; <?= date('Y') ?> PinoyDex.
-    Philippine Reef Fish Biodiversity Database.
+    <div class="pd-container pd-footer-content">
+
+        <p>
+            &copy; <?= date('Y') ?> PinoyDex.
+            Philippine Reef Fish Biodiversity Database.
+        </p>
+
+        <p class="pd-footer-brand">
+
+            <i data-lucide="waves"></i>
+
+            Discover. Learn. Appreciate.
+
+        </p>
+
+    </div>
 
 </footer>
+
+<!-- ======================================
+     JAVASCRIPT
+====================================== -->
+
+<script>
+
+document.addEventListener("DOMContentLoaded", function () {
+
+    /* Initialize Lucide icons */
+
+    if (window.lucide) {
+        window.lucide.createIcons();
+    }
+
+    /* Mobile navigation */
+
+    const menuToggle =
+        document.getElementById("menuToggle");
+
+    const mainNav =
+        document.getElementById("mainNav");
+
+    const menuLabel =
+        document.getElementById("menuLabel");
+
+    function updateMenu(isOpen) {
+
+        mainNav.classList.toggle("is-open", isOpen);
+
+        menuToggle.setAttribute(
+            "aria-expanded",
+            String(isOpen)
+        );
+
+        menuLabel.textContent =
+            isOpen ? "Close" : "Menu";
+
+        const icon =
+            menuToggle.querySelector("svg");
+
+        if (icon) {
+
+            icon.setAttribute(
+                "data-lucide",
+                isOpen ? "x" : "menu"
+            );
+
+        }
+
+        if (window.lucide) {
+            window.lucide.createIcons();
+        }
+
+    }
+
+    menuToggle.addEventListener("click", function () {
+
+        updateMenu(
+            !mainNav.classList.contains("is-open")
+        );
+
+    });
+
+    /* Close menu using Escape */
+
+    document.addEventListener("keydown", function (event) {
+
+        if (
+            event.key === "Escape" &&
+            mainNav.classList.contains("is-open")
+        ) {
+
+            updateMenu(false);
+
+            menuToggle.focus();
+
+        }
+
+    });
+
+    /* Reset navigation on desktop resize */
+
+    window.addEventListener("resize", function () {
+
+        if (
+            window.innerWidth > 950 &&
+            mainNav.classList.contains("is-open")
+        ) {
+
+            updateMenu(false);
+
+        }
+
+    });
+
+});
+
+</script>
 
 </body>
 </html>

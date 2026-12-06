@@ -1,25 +1,38 @@
 
 <?php
 
+// ==========================================
+// 1. SESSION AND DATABASE
+// ==========================================
+
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
 require_once __DIR__ . '/../config/database.php';
 
-// Check admin authentication
+// ==========================================
+// 2. ADMIN AUTHENTICATION
+// ==========================================
+
 if (!isset($_SESSION['admin_id'])) {
     header("Location: login.php");
     exit;
 }
 
-// Allow deletion only through POST
+// ==========================================
+// 3. ALLOW POST REQUESTS ONLY
+// ==========================================
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header("Location: species.php");
     exit;
 }
 
-// Verify CSRF token
+// ==========================================
+// 4. VERIFY CSRF TOKEN
+// ==========================================
+
 $token = $_POST['csrf_token'] ?? '';
 
 if (
@@ -31,35 +44,98 @@ if (
     exit;
 }
 
-// Validate species ID
-$id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+// ==========================================
+// 5. VALIDATE SPECIES ID
+// ==========================================
 
-if (!$id || $id < 1) {
+$id = filter_var(
+    $_POST['id'] ?? null,
+    FILTER_VALIDATE_INT
+);
+
+if ($id === false || $id === null || $id < 1) {
     header("Location: species.php?error=invalid_id");
     exit;
 }
 
+// ==========================================
+// 6. DELETE SPECIES AND RELATED RECORDS
+// ==========================================
+
 try {
 
-    $stmt = $pdo->prepare("
+    $pdo->beginTransaction();
+
+    // Check whether species exists
+    $check = $pdo->prepare("
+        SELECT id
+        FROM species
+        WHERE id = ?
+        FOR UPDATE
+    ");
+
+    $check->execute([$id]);
+
+    $species = $check->fetch(PDO::FETCH_ASSOC);
+
+    if (!$species) {
+
+        $pdo->rollBack();
+
+        header("Location: species.php?error=not_found");
+        exit;
+    }
+
+    // Delete associated local names
+    $deleteLocalNames = $pdo->prepare("
+        DELETE FROM local_name
+        WHERE species_id = ?
+    ");
+
+    $deleteLocalNames->execute([$id]);
+
+    // Delete associated geographic distribution
+    $deleteRegions = $pdo->prepare("
+        DELETE FROM species_region
+        WHERE species_id = ?
+    ");
+
+    $deleteRegions->execute([$id]);
+
+    // Delete main species record
+    $deleteSpecies = $pdo->prepare("
         DELETE FROM species
         WHERE id = ?
     ");
 
-    $stmt->execute([$id]);
+    $deleteSpecies->execute([$id]);
 
-    if ($stmt->rowCount() > 0) {
-        header("Location: species.php?deleted=1");
-    } else {
-        header("Location: species.php?error=not_found");
+    // Verify deletion
+    if ($deleteSpecies->rowCount() !== 1) {
+        throw new RuntimeException(
+            "Species deletion could not be completed."
+        );
     }
 
+    // Commit all changes
+    $pdo->commit();
+
+    header("Location: species.php?deleted=1");
     exit;
 
-} catch (PDOException $e) {
+} catch (Throwable $e) {
 
-    error_log("PinoyDex delete species error: " . $e->getMessage());
+    // Roll back if something goes wrong
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
 
+    // Keep detailed error in server logs
+    error_log(
+        "PinoyDex species deletion error: " . $e->getMessage()
+    );
+
+    // Show generic error to administrator
     header("Location: species.php?error=delete_failed");
     exit;
 }

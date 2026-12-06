@@ -1,27 +1,32 @@
 
 <?php
-
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
 require_once __DIR__ . '/../config/database.php';
 
+// =============================================
+// AUTHENTICATION
+// =============================================
+
 if (!isset($_SESSION['admin_id'])) {
-    header("Location: login.php");
+    header('Location: login.php');
     exit;
 }
 
-function escape(mixed $value): string
+// =============================================
+// HELPER FUNCTIONS
+// =============================================
+
+function h($value): string
 {
-    return htmlspecialchars(
-        (string)($value ?? ''),
-        ENT_QUOTES,
-        'UTF-8'
-    );
+    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
 }
 
-$error = '';
+// =============================================
+// CSRF PROTECTION
+// =============================================
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -29,40 +34,52 @@ if (empty($_SESSION['csrf_token'])) {
 
 $csrfToken = $_SESSION['csrf_token'];
 
-// Handle CRUD operations
+$error = '';
+$editRegion = null;
+$formName = '';
+
+// =============================================
+// HANDLE FORM SUBMISSIONS
+// =============================================
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $token = $_POST['csrf_token'] ?? '';
     $action = $_POST['action'] ?? '';
 
-    if (
-        !is_string($token) ||
-        !hash_equals($csrfToken, $token)
-    ) {
-        $error = 'Invalid request. Please try again.';
+    if (!is_string($token) || !hash_equals($csrfToken, $token)) {
+
+        $error = 'Invalid request. Please refresh the page.';
+
     } else {
 
         try {
 
-            // CREATE REGION
+            // ADD REGION
             if ($action === 'add') {
 
-                $regionName = trim($_POST['region_name'] ?? '');
+                $regionName = $_POST['region_name'] ?? '';
+                $regionName = is_string($regionName) ? trim($regionName) : '';
+                $formName = $regionName;
 
                 if ($regionName === '') {
-                    $error = 'Please enter a region name.';
+
+                    $error = 'Region name is required.';
+
+                } elseif (mb_strlen($regionName) > 150) {
+
+                    $error = 'Region name must not exceed 150 characters.';
+
                 } else {
 
                     $stmt = $pdo->prepare("
                         INSERT INTO region (region_name)
-                        VALUES (:region_name)
+                        VALUES (:name)
                     ");
 
-                    $stmt->execute([
-                        'region_name' => $regionName
-                    ]);
+                    $stmt->execute([':name' => $regionName]);
 
-                    header("Location: regions.php?added=1");
+                    header('Location: regions.php?added=1');
                     exit;
                 }
             }
@@ -70,100 +87,121 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // UPDATE REGION
             elseif ($action === 'update') {
 
-                $regionId = filter_var(
+                $id = filter_var(
                     $_POST['region_id'] ?? null,
                     FILTER_VALIDATE_INT
                 );
 
-                $regionName = trim($_POST['region_name'] ?? '');
+                $regionName = $_POST['region_name'] ?? '';
+                $regionName = is_string($regionName) ? trim($regionName) : '';
 
-                if (!$regionId || $regionId < 1) {
+                $formName = $regionName;
+
+                if (!$id || $id < 1) {
+
                     $error = 'Invalid region selected.';
+
                 } elseif ($regionName === '') {
-                    $error = 'Please enter a region name.';
+
+                    $error = 'Region name is required.';
+
+                } elseif (mb_strlen($regionName) > 150) {
+
+                    $error = 'Region name must not exceed 150 characters.';
+
                 } else {
 
-                    $check = $pdo->prepare("
-                        SELECT id FROM region WHERE id = :id
+                    $stmt = $pdo->prepare("
+                        UPDATE region
+                        SET region_name = :name
+                        WHERE id = :id
                     ");
 
-                    $check->execute(['id' => $regionId]);
+                    $stmt->execute([
+                        ':name' => $regionName,
+                        ':id' => $id
+                    ]);
 
-                    if (!$check->fetch()) {
-                        $error = 'Region not found.';
-                    } else {
+                    header('Location: regions.php?updated=1');
+                    exit;
+                }
 
-                        $stmt = $pdo->prepare("
-                            UPDATE region
-                            SET region_name = :region_name
-                            WHERE id = :id
-                        ");
-
-                        $stmt->execute([
-                            'region_name' => $regionName,
-                            'id' => $regionId
-                        ]);
-
-                        header("Location: regions.php?updated=1");
-                        exit;
-                    }
+                if (isset($id) && $id > 0) {
+                    $editRegion = ['id' => $id, 'region_name' => $formName];
                 }
             }
 
             // DELETE REGION
             elseif ($action === 'delete') {
 
-                $regionId = filter_var(
+                $id = filter_var(
                     $_POST['region_id'] ?? null,
                     FILTER_VALIDATE_INT
                 );
 
-                if (!$regionId || $regionId < 1) {
+                if (!$id || $id < 1) {
+
                     $error = 'Invalid region selected.';
+
                 } else {
 
                     $stmt = $pdo->prepare("
-                        DELETE FROM region
-                        WHERE id = :id
+                        SELECT COUNT(*)
+                        FROM species_region
+                        WHERE region_id = :id
                     ");
 
-                    $stmt->execute([
-                        'id' => $regionId
-                    ]);
+                    $stmt->execute([':id' => $id]);
 
-                    if ($stmt->rowCount() > 0) {
-                        header("Location: regions.php?deleted=1");
-                        exit;
+                    $assignedSpecies = (int)$stmt->fetchColumn();
+
+                    if ($assignedSpecies > 0) {
+
+                        $error = "Cannot delete this region because {$assignedSpecies} species are assigned to it.";
+
                     } else {
-                        $error = 'Region not found.';
+
+                        $stmt = $pdo->prepare("
+                            DELETE FROM region
+                            WHERE id = :id
+                        ");
+
+                        $stmt->execute([':id' => $id]);
+
+                        if ($stmt->rowCount() > 0) {
+                            header('Location: regions.php?deleted=1');
+                            exit;
+                        }
+
+                        $error = 'Region record was not found.';
                     }
                 }
             }
 
+            else {
+                $error = 'Invalid operation.';
+            }
+
         } catch (PDOException $e) {
 
-            if ($e->getCode() === '23000') {
-                $error = 'This region already exists.';
-            } else {
-                error_log(
-                    'PinoyDex region CRUD error: ' . $e->getMessage()
-                );
+            error_log('PinoyDex regions error: ' . $e->getMessage());
 
-                $error = 'Unable to complete the operation.';
+            if ($e->getCode() === '23000') {
+                $error = 'This region already exists or is being used by another record.';
+            } else {
+                $error = 'Something went wrong. Please try again.';
             }
         }
     }
 }
 
-// Get region being edited
-$editRegion = null;
+// =============================================
+// LOAD REGION FOR EDITING
+// =============================================
 
-if (isset($_GET['edit'])) {
+if ($editRegion === null && isset($_GET['edit'])) {
 
-    $editId = filter_var(
-        $_GET['edit'],
-        FILTER_VALIDATE_INT
-    );
+    $editId = filter_var($_GET['edit'], FILTER_VALIDATE_INT);
 
     if ($editId && $editId > 0) {
 
@@ -173,17 +211,24 @@ if (isset($_GET['edit'])) {
             WHERE id = :id
         ");
 
-        $stmt->execute(['id' => $editId]);
+        $stmt->execute([':id' => $editId]);
 
-        $editRegion = $stmt->fetch();
+        $editRegion = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$editRegion) {
-            $error = 'The selected region was not found.';
+            $error = 'Selected region was not found.';
         }
     }
 }
 
-// Get all regions and species counts
+if ($editRegion && $formName === '') {
+    $formName = $editRegion['region_name'];
+}
+
+// =============================================
+// FETCH REGION RECORDS
+// =============================================
+
 $stmt = $pdo->query("
     SELECT
         r.id,
@@ -196,14 +241,26 @@ $stmt = $pdo->query("
     ORDER BY r.region_name ASC
 ");
 
-$regions = $stmt->fetchAll();
+$regions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+// =============================================
+// DASHBOARD STATISTICS
+// =============================================
 
 $totalRegions = count($regions);
 
-$totalAssignedSpecies = 0;
+$totalAssignments = 0;
+$regionsWithSpecies = 0;
 
 foreach ($regions as $region) {
-    $totalAssignedSpecies += (int)$region['species_count'];
+
+    $count = (int)$region['species_count'];
+
+    $totalAssignments += $count;
+
+    if ($count > 0) {
+        $regionsWithSpecies++;
+    }
 }
 
 ?>
@@ -213,12 +270,47 @@ foreach ($regions as $region) {
 
 <head>
 
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-<title>Manage Regions | PinoyDex Admin</title>
+    <meta name="theme-color" content="#092C3E">
+
+    <title>Manage Regions | PinoyDex</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+
+    <script src="https://unpkg.com/lucide@latest"></script>
 
 <style>
+
+/* =============================================
+   GLOBAL DESIGN SYSTEM
+============================================= */
+
+:root {
+    --navy: #092C3E;
+    --navy-light: #10465A;
+    --teal: #0D9488;
+    --teal-light: #14B8A6;
+    --aqua: #5EEAD4;
+
+    --background: #F2F6F8;
+    --white: #FFFFFF;
+
+    --text: #183747;
+    --muted: #8195A1;
+    --border: #E2EAF0;
+
+    --success: #15803D;
+    --danger: #B42318;
+
+    --sidebar-width: 255px;
+
+    --shadow: 0 5px 20px rgba(9,44,62,.05);
+}
 
 * {
     margin: 0;
@@ -227,256 +319,447 @@ foreach ($regions as $region) {
 }
 
 body {
-    font-family: Arial, Helvetica, sans-serif;
-    background: #f1f5f9;
-    color: #1e293b;
+    min-height: 100vh;
+    background: var(--background);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
 }
 
-/* SIDEBAR */
+button,
+input {
+    font: inherit;
+}
+
+a {
+    text-decoration: none;
+}
+
+/* =============================================
+   SIDEBAR
+============================================= */
 
 .sidebar {
-    width: 255px;
-    height: 100vh;
     position: fixed;
-    top: 0;
-    left: 0;
-    background: #082f49;
-    color: white;
-    padding: 25px 17px;
+    inset: 0 auto 0 0;
+
+    width: var(--sidebar-width);
+    height: 100vh;
+
     display: flex;
     flex-direction: column;
+
+    padding: 24px 18px;
+
+    background: linear-gradient(
+        180deg,
+        #082B3C 0%,
+        #0B3549 55%,
+        #10465A 100%
+    );
+
+    color: white;
     z-index: 100;
+
+    overflow-y: auto;
 }
 
-.sidebar-brand {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    margin-bottom: 38px;
-}
+/* PINOYDEX LOGO - MATCH SCREENSHOT */
 
-.logo {
-    width: 42px;
-    height: 42px;
-    background: #0891b2;
-    border-radius: 12px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 23px;
-}
-
-.sidebar-brand h2 {
-    font-size: 21px;
-}
-
-.sidebar-label {
-    color: #94a3b8;
-    font-size: 11px;
-    font-weight: bold;
-    letter-spacing: 1.5px;
-    padding: 0 12px;
-    margin-bottom: 13px;
-}
-
-.sidebar a {
+.brand-logo {
     display: flex;
     align-items: center;
     gap: 12px;
-    color: #cbd5e1;
+
+    padding: 0 0 30px;
+
     text-decoration: none;
-    padding: 13px 14px;
-    margin-bottom: 7px;
+}
+
+.brand-icon {
+    width: 46px;
+    height: 46px;
+    min-width: 46px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    background: rgba(20,184,166,.14);
+    border: 1px solid rgba(94,234,212,.35);
+
+    border-radius: 12px;
+}
+
+.brand-icon svg {
+    width: 25px;
+    height: 25px;
+
+    color: #5EEAD4;
+    stroke-width: 2;
+}
+
+.brand-content h2 {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+
+    font-size: 23px;
+    font-weight: 800;
+    letter-spacing: -1px;
+    line-height: 1.2;
+
+    color: white;
+    margin-bottom: 5px;
+}
+
+.brand-content h2 span {
+    color: #5EEAD4;
+}
+
+.brand-content p {
+    color: #A6C6D2;
+
+    font-size: 8px;
+    font-weight: 700;
+
+    letter-spacing: 1.1px;
+    line-height: 1.4;
+}
+
+/* SIDEBAR NAVIGATION */
+
+.menu-label {
+    margin: 15px 12px 11px;
+
+    color: #8DAEBB;
+
+    font-size: 10px;
+    font-weight: 800;
+
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+}
+
+.sidebar nav {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sidebar nav a,
+.sidebar-bottom a {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+
+    padding: 12px 14px;
+
+    color: #D1E4EC;
+
+    font-size: 12px;
+    font-weight: 600;
+
     border-radius: 9px;
-    font-size: 14px;
-    transition: 0.25s;
+    transition: .2s;
 }
 
-.sidebar a:hover {
-    background: #164e63;
-    color: white;
-    transform: translateX(4px);
+.sidebar nav a svg,
+.sidebar-bottom a svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
 }
 
-.sidebar a.active {
-    background: #0891b2;
+.sidebar nav a:hover,
+.sidebar-bottom a:hover {
+    background: rgba(255,255,255,.09);
     color: white;
-    font-weight: bold;
+}
+
+.sidebar nav a.active {
+    background: linear-gradient(
+        110deg,
+        #087E9B,
+        #0D9488
+    );
+
+    color: white;
+    box-shadow: 0 5px 15px rgba(0,0,0,.12);
 }
 
 .sidebar-bottom {
     margin-top: auto;
-    border-top: 1px solid rgba(255,255,255,0.12);
-    padding-top: 15px;
+    padding-top: 20px;
+
+    border-top: 1px solid rgba(255,255,255,.12);
 }
 
-/* MAIN */
+/* =============================================
+   MAIN CONTENT
+============================================= */
 
 .main {
-    margin-left: 255px;
-    padding: 28px 32px;
+    margin-left: var(--sidebar-width);
     min-height: 100vh;
+    padding: 32px 38px;
 }
+
+.main-container {
+    width: 100%;
+    max-width: 1450px;
+    margin: auto;
+}
+
+/* =============================================
+   TOP HEADER
+============================================= */
 
 .topbar {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    margin-bottom: 25px;
+    justify-content: space-between;
+    gap: 20px;
+
+    margin-bottom: 28px;
 }
 
-.breadcrumb {
-    color: #64748b;
-    font-size: 13px;
+.page-heading h1 {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+
+    color: var(--navy);
+    font-size: 27px;
+    font-weight: 800;
+
+    margin-bottom: 7px;
 }
 
-.breadcrumb span {
-    color: #0891b2;
-    font-weight: bold;
+.page-heading p {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.7;
 }
 
 .admin-profile {
     display: flex;
     align-items: center;
     gap: 11px;
+
+    padding: 9px 15px;
+
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 11px;
 }
 
 .admin-avatar {
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
-    background: #0891b2;
+    width: 39px;
+    height: 39px;
+
+    display: grid;
+    place-items: center;
+
+    background: linear-gradient(135deg,#0D9488,#14B8A6);
+
     color: white;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: bold;
-    font-size: 17px;
+    font-weight: 800;
+
+    border-radius: 50%;
 }
 
 .admin-info strong {
     display: block;
-    font-size: 14px;
-}
-
-.admin-info small {
-    color: #64748b;
+    color: var(--navy);
     font-size: 12px;
 }
 
-/* PAGE HEADING */
-
-.page-heading {
-    margin-bottom: 23px;
+.admin-info span {
+    color: var(--muted);
+    font-size: 10px;
 }
 
-.page-heading h1 {
-    font-size: 27px;
-    color: #0f172a;
-    margin-bottom: 7px;
-}
+/* =============================================
+   PAGE INTRODUCTION
+============================================= */
 
-.page-heading p {
-    color: #64748b;
-    font-size: 14px;
-    line-height: 1.6;
-}
-
-/* BANNER */
-
-.banner {
-    min-height: 185px;
-    border-radius: 15px;
-    padding: 30px;
-    margin-bottom: 25px;
-    color: white;
+.page-intro {
     display: flex;
     align-items: center;
-    background:
-        linear-gradient(
-            90deg,
-            rgba(8, 47, 73, 0.96),
-            rgba(8, 47, 73, 0.65)
-        ),
-        url('https://images.unsplash.com/photo-1546026423-cc4642628d2b?auto=format&fit=crop&w=1600&q=85')
-        center 45% / cover;
+    justify-content: space-between;
+    gap: 15px;
+
+    padding: 20px 23px;
+    margin-bottom: 23px;
+
+    background: white;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--teal);
+
+    border-radius: 11px;
+    box-shadow: var(--shadow);
 }
 
-.banner-content {
-    max-width: 600px;
+.intro-content h2 {
+    color: var(--navy);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+
+    font-size: 16px;
+    margin-bottom: 6px;
 }
 
-.banner h2 {
-    font-size: 25px;
-    margin-bottom: 10px;
-}
-
-.banner p {
-    color: #e0f2fe;
-    font-size: 14px;
+.intro-content p {
+    color: var(--muted);
+    font-size: 11px;
     line-height: 1.7;
 }
 
-/* STATISTICS */
+.intro-icon {
+    width: 45px;
+    height: 45px;
+
+    display: grid;
+    place-items: center;
+
+    background: #DFF7F2;
+    color: var(--teal);
+
+    border-radius: 11px;
+}
+
+.intro-icon svg {
+    width: 23px;
+    height: 23px;
+}
+
+/* =============================================
+   ALERTS
+============================================= */
+
+.notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+
+    padding: 14px 16px;
+    margin-bottom: 18px;
+
+    background: #DCFCE7;
+    color: #166534;
+
+    border: 1px solid #BBF7D0;
+    border-radius: 9px;
+
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.notice svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+}
+
+.error-notice {
+    background: #FEF2F2;
+    color: #991B1B;
+    border-color: #FECACA;
+}
+
+/* =============================================
+   STATISTICS CARDS
+============================================= */
 
 .stats-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px;
-    margin-bottom: 25px;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 17px;
+
+    margin-bottom: 23px;
 }
 
 .stat-card {
-    background: white;
-    border-radius: 13px;
-    padding: 22px;
     display: flex;
     align-items: center;
-    gap: 17px;
-    box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
-    transition: 0.25s;
+    justify-content: space-between;
+    gap: 12px;
+
+    padding: 22px;
+
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+
+    box-shadow: var(--shadow);
+    transition: .2s;
 }
 
 .stat-card:hover {
-    transform: translateY(-4px);
+    transform: translateY(-3px);
+    box-shadow: 0 10px 25px rgba(9,44,62,.08);
+}
+
+.stat-label {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+
+    margin-bottom: 10px;
+}
+
+.stat-number {
+    color: var(--navy);
+
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 29px;
+    font-weight: 800;
 }
 
 .stat-icon {
-    width: 52px;
-    height: 52px;
-    border-radius: 12px;
-    background: #e0f2fe;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 24px;
+    width: 47px;
+    height: 47px;
+
+    display: grid;
+    place-items: center;
+
+    background: #E0F5F1;
+    color: var(--teal);
+
+    border-radius: 11px;
 }
 
-.stat-info h3 {
-    font-size: 25px;
-    margin-bottom: 5px;
+.stat-icon.blue {
+    background: #E5F1FA;
+    color: #1876A4;
 }
 
-.stat-info p {
-    color: #64748b;
-    font-size: 13px;
+.stat-icon.purple {
+    background: #F0EAFE;
+    color: #7955BD;
 }
 
-/* CONTENT */
+.stat-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+/* =============================================
+   CONTENT LAYOUT
+============================================= */
 
 .content-grid {
     display: grid;
-    grid-template-columns: 340px minmax(0, 1fr);
-    gap: 22px;
+    grid-template-columns: minmax(260px,.85fr) minmax(0,1.65fr);
+    gap: 20px;
+
     align-items: start;
 }
 
-.card {
+.content-card {
+    min-width: 0;
+    padding: 24px;
+
     background: white;
-    border-radius: 13px;
-    padding: 23px;
-    box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+
+    box-shadow: var(--shadow);
 }
 
 .card-header {
@@ -484,259 +767,450 @@ body {
 }
 
 .card-header h2 {
-    color: #0f172a;
-    font-size: 18px;
-    margin-bottom: 6px;
+    color: var(--navy);
+
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 16px;
+    font-weight: 800;
+
+    margin-bottom: 7px;
 }
 
 .card-header p {
-    color: #64748b;
-    font-size: 13px;
-    line-height: 1.5;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
 }
 
-/* FORM */
+/* =============================================
+   FORM
+============================================= */
 
 .form-group {
-    margin-bottom: 17px;
+    margin-bottom: 18px;
 }
 
 .form-group label {
     display: block;
-    font-size: 13px;
-    font-weight: bold;
-    color: #334155;
+
+    color: #31566B;
+    font-size: 11px;
+    font-weight: 700;
+
     margin-bottom: 8px;
 }
 
 .form-group input {
     width: 100%;
-    padding: 13px;
-    border: 1px solid #cbd5e1;
+    padding: 12px 13px;
+
+    background: #FAFCFD;
+
+    border: 1px solid #DCE6EB;
     border-radius: 8px;
+
+    color: var(--text);
+    font-size: 12px;
+
     outline: none;
-    font-size: 14px;
+    transition: .2s;
 }
 
 .form-group input:focus {
-    border-color: #0891b2;
-    box-shadow: 0 0 0 3px rgba(8, 145, 178, 0.12);
+    background: white;
+    border-color: var(--teal);
+
+    box-shadow: 0 0 0 3px rgba(13,148,136,.10);
 }
 
-.btn {
+.form-group input::placeholder {
+    color: #A2B2BB;
+}
+
+.form-help {
+    display: block;
+
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.6;
+
+    margin-top: 7px;
+}
+
+.form-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 10px 14px;
+    gap: 8px;
+
+    padding: 12px 16px;
+
     border: none;
-    border-radius: 7px;
-    text-decoration: none;
-    font-size: 12px;
-    font-weight: bold;
+    border-radius: 8px;
+
+    font-size: 11px;
+    font-weight: 700;
+
     cursor: pointer;
-    transition: 0.2s;
+    transition: .2s;
 }
 
-.btn-primary {
-    width: 100%;
-    padding: 13px;
-    background: #0891b2;
+.button svg {
+    width: 16px;
+    height: 16px;
+}
+
+.primary-button {
+    background: linear-gradient(110deg,#087E9B,#0D9488);
     color: white;
-    font-size: 14px;
 }
 
-.btn-primary:hover {
-    background: #0e7490;
+.primary-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 15px rgba(13,148,136,.2);
 }
 
-.btn-edit {
-    background: #fef3c7;
-    color: #92400e;
+.cancel-button {
+    background: #EDF2F5;
+    color: #526B7A;
 }
 
-.btn-edit:hover {
-    background: #fde68a;
+.cancel-button:hover {
+    background: #DCE6EB;
 }
 
-.btn-delete {
-    background: #fee2e2;
-    color: #991b1b;
-}
-
-.btn-delete:hover {
-    background: #fecaca;
-}
-
-.btn-cancel {
-    background: #e2e8f0;
-    color: #334155;
-    margin-top: 10px;
-}
-
-.btn-cancel:hover {
-    background: #cbd5e1;
-}
-
-/* NOTICES */
-
-.notice {
-    padding: 14px 17px;
-    border-radius: 9px;
-    margin-bottom: 20px;
-    font-size: 14px;
-}
-
-.notice.success {
-    background: #dcfce7;
-    color: #166534;
-}
-
-.notice.error {
-    background: #fee2e2;
-    color: #991b1b;
-}
-
-/* TABLE */
+/* =============================================
+   REGION TABLE
+============================================= */
 
 .table-card {
     min-width: 0;
 }
 
-.table-wrapper {
+.table-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+
+    margin-bottom: 8px;
+}
+
+.table-top .card-header {
+    margin-bottom: 0;
+}
+
+.record-count {
+    padding: 7px 11px;
+
+    background: #DFF7F2;
+    color: #087E75;
+
+    border-radius: 20px;
+
+    font-size: 9px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.table-description {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
+
+    margin-bottom: 18px;
+}
+
+.table-container {
     width: 100%;
     overflow-x: auto;
 }
 
 table {
     width: 100%;
+    min-width: 550px;
     border-collapse: collapse;
-    min-width: 590px;
-}
-
-thead {
-    background: #f0f9ff;
 }
 
 th {
-    color: #075985;
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    padding: 15px 13px;
+    padding: 13px 12px;
+
+    background: #EDF7F8;
+    color: #345B6E;
+
     text-align: left;
+
+    font-size: 9px;
+    font-weight: 800;
+
+    text-transform: uppercase;
+    letter-spacing: .6px;
     white-space: nowrap;
 }
 
 td {
-    padding: 14px 13px;
-    border-bottom: 1px solid #e2e8f0;
-    font-size: 13px;
-    color: #334155;
+    padding: 14px 12px;
+
+    border-bottom: 1px solid #EDF1F4;
+
+    color: #496272;
+    font-size: 11px;
+}
+
+tbody tr {
+    transition: .15s;
+}
+
+tbody tr:nth-child(even) {
+    background: #FAFCFD;
 }
 
 tbody tr:hover {
-    background: #f8fafc;
+    background: #F0F9F8;
+}
+
+tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.region-id {
+    color: #91A3AD;
+    font-weight: 700;
 }
 
 .region-name {
-    font-weight: bold;
-    color: #0f172a;
+    color: var(--navy);
+    font-weight: 700;
 }
 
-.count-badge {
-    display: inline-block;
-    background: #e0f2fe;
-    color: #0369a1;
-    padding: 6px 11px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: bold;
-}
-
-.actions {
-    display: flex;
-    gap: 7px;
+.species-count {
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
+
+    min-width: 30px;
+    padding: 6px 10px;
+
+    background: #E5F1FA;
+    color: #1876A4;
+
+    border-radius: 20px;
+
+    font-size: 10px;
+    font-weight: 800;
 }
 
-.actions form {
-    display: inline;
+/* =============================================
+   TABLE ACTIONS
+============================================= */
+
+.action-buttons {
+    display: flex;
+    align-items: center;
+    gap: 7px;
 }
+
+.action-buttons form {
+    margin: 0;
+}
+
+.action-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+
+    padding: 7px 10px;
+
+    border: none;
+    border-radius: 6px;
+
+    font-size: 10px;
+    font-weight: 700;
+
+    cursor: pointer;
+    transition: .2s;
+}
+
+.action-button svg {
+    width: 13px;
+    height: 13px;
+}
+
+.edit-button {
+    background: #FFF4D9;
+    color: #946200;
+}
+
+.edit-button:hover {
+    background: #FFE6A9;
+}
+
+.delete-button {
+    background: #FEE7E7;
+    color: #B42318;
+}
+
+.delete-button:hover {
+    background: #FECACA;
+}
+
+/* =============================================
+   EMPTY STATE
+============================================= */
 
 .empty-state {
+    padding: 45px 15px;
     text-align: center;
-    padding: 30px;
-    color: #64748b;
 }
 
-/* RESPONSIVE */
+.empty-state svg {
+    width: 36px;
+    height: 36px;
 
-@media (max-width: 1100px) {
+    color: #A8BAC3;
+    margin-bottom: 12px;
+}
+
+.empty-state h3 {
+    color: var(--navy);
+    font-size: 13px;
+
+    margin-bottom: 7px;
+}
+
+.empty-state p {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
+}
+
+/* =============================================
+   FOOTER
+============================================= */
+
+.dashboard-footer {
+    margin-top: 30px;
+    padding: 20px 0;
+
+    border-top: 1px solid var(--border);
+
+    color: #91A3AD;
+    font-size: 10px;
+    text-align: center;
+}
+
+/* =============================================
+   RESPONSIVE DESIGN
+============================================= */
+
+@media(max-width:1150px) {
+
     .content-grid {
         grid-template-columns: 1fr;
     }
+
 }
 
-@media (max-width: 768px) {
+@media(max-width:900px) {
+
+    :root {
+        --sidebar-width: 220px;
+    }
+
+    .main {
+        padding: 27px 22px;
+    }
+
+    .stats-grid {
+        grid-template-columns: repeat(2,minmax(0,1fr));
+    }
+
+}
+
+@media(max-width:650px) {
 
     .sidebar {
+        position: relative;
+
         width: 100%;
         height: auto;
-        position: relative;
-        padding: 15px;
+
+        padding: 18px;
     }
 
-    .sidebar-brand {
-        margin-bottom: 20px;
+    .brand-logo {
+        padding-bottom: 20px;
     }
 
-    .sidebar-label {
-        display: none;
+    .sidebar nav {
+        display: grid;
+        grid-template-columns: repeat(2,minmax(0,1fr));
     }
 
-    .sidebar a {
-        display: inline-flex;
-        margin: 3px;
-        padding: 10px;
-        font-size: 12px;
+    .sidebar nav a,
+    .sidebar-bottom a {
+        padding: 11px;
     }
 
     .sidebar-bottom {
-        margin-top: 10px;
+        margin-top: 18px;
     }
 
     .main {
         margin-left: 0;
-        padding: 20px 15px;
+        padding: 22px 14px;
     }
 
-    .banner {
-        min-height: 165px;
-        padding: 22px;
+    .topbar {
+        align-items: flex-start;
+        flex-direction: column;
     }
 
-    .banner h2 {
-        font-size: 21px;
-    }
-
-    .stats-grid {
-        grid-template-columns: 1fr;
-    }
-}
-
-@media (max-width: 480px) {
-
-    .admin-info {
-        display: none;
+    .admin-profile {
+        width: 100%;
     }
 
     .page-heading h1 {
         font-size: 23px;
     }
 
-    .card {
-        padding: 18px;
+    .content-card {
+        padding: 19px;
     }
+
+}
+
+@media(max-width:420px) {
+
+    .stats-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .stat-card {
+        padding: 17px;
+    }
+
+    .page-intro {
+        padding: 16px;
+    }
+
+}
+
+@media(prefers-reduced-motion:reduce) {
+
+    *,
+    *::before,
+    *::after {
+        transition: none !important;
+    }
+
 }
 
 </style>
@@ -745,46 +1219,70 @@ tbody tr:hover {
 
 <body>
 
-<!-- SIDEBAR -->
+<!-- =============================================
+     SIDEBAR
+============================================= -->
 
 <aside class="sidebar">
 
-    <div class="sidebar-brand">
-        <div class="logo">🐠</div>
-        <h2>PinoyDex</h2>
-    </div>
+    <!-- PINOYDEX BRAND -->
 
-    <div class="sidebar-label">MAIN MENU</div>
+    <a href="dashboard.php" class="brand-logo">
 
-    <a href="dashboard.php">
-        <span>▦</span>
-        Dashboard
+        <div class="brand-icon">
+            <i data-lucide="fish"></i>
+        </div>
+
+        <div class="brand-content">
+
+            <h2>Pinoy<span>Dex</span></h2>
+
+            <p>
+                REEF FISH DATABASE<br>
+                ADMINISTRATION
+            </p>
+
+        </div>
+
     </a>
 
-    <a href="species.php">
-        <span>🐟</span>
-        Manage Species
-    </a>
+    <p class="menu-label">MAIN MENU</p>
 
-    <a href="families.php">
-        <span>🧬</span>
-        Manage Families
-    </a>
+    <nav>
 
-    <a href="regions.php" class="active">
-        <span>🌏</span>
-        Manage Regions
-    </a>
+        <a href="dashboard.php">
+            <i data-lucide="layout-dashboard"></i>
+            Dashboard
+        </a>
+
+        <a href="species.php">
+            <i data-lucide="fish"></i>
+            Manage Species
+        </a>
+
+        <a href="families.php">
+            <i data-lucide="dna"></i>
+            Manage Families
+        </a>
+
+        <a href="regions.php" class="active">
+            <i data-lucide="map-pin"></i>
+            Manage Regions
+        </a>
+
+    </nav>
 
     <div class="sidebar-bottom">
 
-        <a href="../index.php" target="_blank">
-            <span>🌐</span>
+        <p class="menu-label">WEBSITE</p>
+
+        <a href="../index.php" target="_blank" rel="noopener noreferrer">
+            <i data-lucide="globe"></i>
             View Website
         </a>
 
         <a href="logout.php">
-            <span>↪</span>
+            <i data-lucide="log-out"></i>
             Logout
         </a>
 
@@ -792,14 +1290,26 @@ tbody tr:hover {
 
 </aside>
 
-<!-- MAIN CONTENT -->
+<!-- =============================================
+     MAIN CONTENT
+============================================= -->
 
 <main class="main">
 
-    <div class="topbar">
+<div class="main-container">
 
-        <div class="breadcrumb">
-            Admin / <span>Manage Regions</span>
+    <!-- TOP HEADER -->
+
+    <header class="topbar">
+
+        <div class="page-heading">
+
+            <h1>Manage Regions</h1>
+
+            <p>
+                Organize and maintain Philippine regional distribution records.
+            </p>
+
         </div>
 
         <div class="admin-profile">
@@ -807,36 +1317,34 @@ tbody tr:hover {
             <div class="admin-avatar">A</div>
 
             <div class="admin-info">
-                <strong>Admin</strong>
-                <small>Administrator</small>
+
+                <strong>Administrator</strong>
+
+                <span>System Administrator</span>
+
             </div>
 
         </div>
 
-    </div>
+    </header>
 
-    <div class="page-heading">
+    <!-- PAGE INTRODUCTION -->
 
-        <h1>Manage Regions</h1>
+    <section class="page-intro">
 
-        <p>
-            Organize and manage the Philippine regions where reef fish
-            species are recorded.
-        </p>
+        <div class="intro-content">
 
-    </div>
-
-    <section class="banner">
-
-        <div class="banner-content">
-
-            <h2>Philippine Marine Regions</h2>
+            <h2>Philippine Regional Distribution</h2>
 
             <p>
-                Maintain regional distribution records and organize
-                biodiversity information across the Philippines.
+                Register and manage regions where Philippine reef fish
+                species have been documented.
             </p>
 
+        </div>
+
+        <div class="intro-icon">
+            <i data-lucide="map"></i>
         </div>
 
     </section>
@@ -844,27 +1352,39 @@ tbody tr:hover {
     <!-- NOTIFICATIONS -->
 
     <?php if (isset($_GET['added'])): ?>
-        <div class="notice success">
-            ✓ Region successfully added!
+
+        <div class="notice">
+            <i data-lucide="check-circle"></i>
+            Region successfully added.
         </div>
+
     <?php endif; ?>
 
     <?php if (isset($_GET['updated'])): ?>
-        <div class="notice success">
-            ✓ Region successfully updated!
+
+        <div class="notice">
+            <i data-lucide="check-circle"></i>
+            Region successfully updated.
         </div>
+
     <?php endif; ?>
 
     <?php if (isset($_GET['deleted'])): ?>
-        <div class="notice success">
-            ✓ Region successfully deleted!
+
+        <div class="notice">
+            <i data-lucide="check-circle"></i>
+            Region successfully deleted.
         </div>
+
     <?php endif; ?>
 
     <?php if ($error !== ''): ?>
-        <div class="notice error">
-            <?= escape($error) ?>
+
+        <div class="notice error-notice">
+            <i data-lucide="alert-circle"></i>
+            <?= h($error) ?>
         </div>
+
     <?php endif; ?>
 
     <!-- STATISTICS -->
@@ -872,30 +1392,74 @@ tbody tr:hover {
     <section class="stats-grid">
 
         <div class="stat-card">
-            <div class="stat-icon">🌏</div>
-            <div class="stat-info">
-                <h3><?= $totalRegions ?></h3>
-                <p>Total Regions</p>
+
+            <div>
+
+                <p class="stat-label">
+                    Total Registered Regions
+                </p>
+
+                <div class="stat-number">
+                    <?= number_format($totalRegions) ?>
+                </div>
+
             </div>
+
+            <div class="stat-icon">
+                <i data-lucide="map-pin"></i>
+            </div>
+
         </div>
 
         <div class="stat-card">
-            <div class="stat-icon">🐠</div>
-            <div class="stat-info">
-                <h3><?= $totalAssignedSpecies ?></h3>
-                <p>Total Regional Species Assignments</p>
+
+            <div>
+
+                <p class="stat-label">
+                    Regional Species Assignments
+                </p>
+
+                <div class="stat-number">
+                    <?= number_format($totalAssignments) ?>
+                </div>
+
             </div>
+
+            <div class="stat-icon blue">
+                <i data-lucide="fish"></i>
+            </div>
+
+        </div>
+
+        <div class="stat-card">
+
+            <div>
+
+                <p class="stat-label">
+                    Regions With Species
+                </p>
+
+                <div class="stat-number">
+                    <?= number_format($regionsWithSpecies) ?>
+                </div>
+
+            </div>
+
+            <div class="stat-icon purple">
+                <i data-lucide="layers"></i>
+            </div>
+
         </div>
 
     </section>
 
-    <!-- CRUD CONTENT -->
+    <!-- FORM AND TABLE -->
 
     <section class="content-grid">
 
         <!-- ADD / EDIT FORM -->
 
-        <div class="card">
+        <div class="content-card">
 
             <div class="card-header">
 
@@ -905,18 +1469,22 @@ tbody tr:hover {
 
                 <p>
                     <?= $editRegion
-                        ? 'Update the selected region information.'
-                        : 'Enter a region name to add it to PinoyDex.' ?>
+                        ? 'Update the selected regional information.'
+                        : 'Enter a region name to register a new regional classification.'
+                    ?>
                 </p>
 
             </div>
 
-            <form method="POST" action="regions.php<?= $editRegion ? '?edit=' . (int)$editRegion['id'] : '' ?>">
+            <form
+                method="POST"
+                action="regions.php<?= $editRegion ? '?edit=' . (int)$editRegion['id'] : '' ?>"
+            >
 
                 <input
                     type="hidden"
                     name="csrf_token"
-                    value="<?= escape($csrfToken) ?>"
+                    value="<?= h($csrfToken) ?>"
                 >
 
                 <input
@@ -945,109 +1513,133 @@ tbody tr:hover {
                         type="text"
                         id="region_name"
                         name="region_name"
-                        placeholder="Example: Luzon"
+                        placeholder="Example: Northern Mindanao"
                         maxlength="150"
-                        value="<?= escape($editRegion['region_name'] ?? '') ?>"
+                        value="<?= h($formName) ?>"
                         required
                     >
 
+                    <span class="form-help">
+                        Enter the official name of the Philippine region.
+                        Maximum 150 characters.
+                    </span>
+
                 </div>
 
-                <button type="submit" class="btn btn-primary">
-                    <?= $editRegion ? 'Save Changes' : '+ Add Region' ?>
-                </button>
+                <div class="form-buttons">
 
-                <?php if ($editRegion): ?>
+                    <button type="submit" class="button primary-button">
 
-                    <a href="regions.php" class="btn btn-cancel">
-                        Cancel Editing
-                    </a>
+                        <i data-lucide="<?= $editRegion ? 'save' : 'plus-circle' ?>"></i>
 
-                <?php endif; ?>
+                        <?= $editRegion ? 'Save Changes' : 'Add Region' ?>
+
+                    </button>
+
+                    <?php if ($editRegion): ?>
+
+                        <a href="regions.php" class="button cancel-button">
+
+                            <i data-lucide="x"></i>
+
+                            Cancel Editing
+
+                        </a>
+
+                    <?php endif; ?>
+
+                </div>
 
             </form>
 
         </div>
 
-        <!-- REGION TABLE -->
+        <!-- REGION RECORDS -->
 
-        <div class="card table-card">
+        <div class="content-card table-card">
 
-            <div class="card-header">
+            <div class="table-top">
 
-                <h2>Region Records</h2>
+                <div class="card-header">
 
-                <p>
-                    View, edit, and delete registered regions.
-                </p>
+                    <h2>Region Records</h2>
+
+                </div>
+
+                <span class="record-count">
+                    <?= number_format($totalRegions) ?> RECORDS
+                </span>
 
             </div>
 
-            <div class="table-wrapper">
+            <p class="table-description">
+                View, edit, and manage registered Philippine regions
+                and their corresponding species distribution.
+            </p>
 
-                <table>
+            <div class="table-container">
 
-                    <thead>
+                <?php if (!empty($regions)): ?>
 
-                        <tr>
-                            <th>No.</th>
-                            <th>Region Name</th>
-                            <th>Species Count</th>
-                            <th>Actions</th>
-                        </tr>
+                    <table>
 
-                    </thead>
+                        <thead>
 
-                    <tbody>
+                            <tr>
+                                <th>ID</th>
+                                <th>Region Name</th>
+                                <th>Species</th>
+                                <th>Actions</th>
+                            </tr>
 
-                        <?php if (!empty($regions)): ?>
+                        </thead>
 
-                            <?php $displayNumber = 1; ?>
+                        <tbody>
 
                             <?php foreach ($regions as $region): ?>
 
                                 <tr>
 
-                                    <td>
-                                        <?= $displayNumber++ ?>
+                                    <td class="region-id">
+                                        #<?= (int)$region['id'] ?>
                                     </td>
 
                                     <td class="region-name">
-                                        <?= escape($region['region_name']) ?>
+                                        <?= h($region['region_name']) ?>
                                     </td>
 
                                     <td>
-                                        <span class="count-badge">
-                                            <?= (int)$region['species_count'] ?>
-                                            Species
+
+                                        <span class="species-count">
+                                            <?= number_format((int)$region['species_count']) ?>
                                         </span>
+
                                     </td>
 
                                     <td>
 
-                                        <div class="actions">
-
-                                            <!-- EDIT -->
+                                        <div class="action-buttons">
 
                                             <a
                                                 href="regions.php?edit=<?= (int)$region['id'] ?>"
-                                                class="btn btn-edit"
+                                                class="action-button edit-button"
                                             >
-                                                Edit
-                                            </a>
 
-                                            <!-- DELETE -->
+                                                <i data-lucide="pencil"></i>
+                                                Edit
+
+                                            </a>
 
                                             <form
                                                 method="POST"
                                                 action="regions.php"
-                                                onsubmit="return confirm('Are you sure you want to delete this region? Its species-region associations will also be removed.');"
+                                                onsubmit="return confirm('Are you sure you want to delete this region? Regions with assigned species cannot be deleted.');"
                                             >
 
                                                 <input
                                                     type="hidden"
                                                     name="csrf_token"
-                                                    value="<?= escape($csrfToken) ?>"
+                                                    value="<?= h($csrfToken) ?>"
                                                 >
 
                                                 <input
@@ -1064,9 +1656,12 @@ tbody tr:hover {
 
                                                 <button
                                                     type="submit"
-                                                    class="btn btn-delete"
+                                                    class="action-button delete-button"
                                                 >
+
+                                                    <i data-lucide="trash-2"></i>
                                                     Delete
+
                                                 </button>
 
                                             </form>
@@ -1079,19 +1674,26 @@ tbody tr:hover {
 
                             <?php endforeach; ?>
 
-                        <?php else: ?>
+                        </tbody>
 
-                            <tr>
-                                <td colspan="4" class="empty-state">
-                                    No regions found. Add your first region.
-                                </td>
-                            </tr>
+                    </table>
 
-                        <?php endif; ?>
+                <?php else: ?>
 
-                    </tbody>
+                    <div class="empty-state">
 
-                </table>
+                        <i data-lucide="map-pin"></i>
+
+                        <h3>No Region Records Found</h3>
+
+                        <p>
+                            Start by adding your first Philippine region
+                            using the form.
+                        </p>
+
+                    </div>
+
+                <?php endif; ?>
 
             </div>
 
@@ -1099,7 +1701,30 @@ tbody tr:hover {
 
     </section>
 
+    <!-- FOOTER -->
+
+    <footer class="dashboard-footer">
+
+        &copy; <?= date('Y') ?> PinoyDex.
+        Philippine Reef Fish Biodiversity Database.
+
+    </footer>
+
+</div>
+
 </main>
+
+<!-- INITIALIZE LUCIDE ICONS -->
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+
+    if (window.lucide) {
+        window.lucide.createIcons();
+    }
+
+});
+</script>
 
 </body>
 </html>

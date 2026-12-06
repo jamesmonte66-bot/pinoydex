@@ -1,4 +1,3 @@
-
 <?php
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -6,1193 +5,579 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../config/database.php';
 
-// Protect dashboard
 if (!isset($_SESSION['admin_id'])) {
-    header("Location: login.php");
+    header('Location: login.php');
     exit;
 }
 
-// Admin information
 $adminName = $_SESSION['admin_name'] ?? 'Administrator';
-$adminInitial = strtoupper(substr($adminName, 0, 1));
+$adminInitial = strtoupper(substr(trim($adminName), 0, 1)) ?: 'A';
 
-// Dashboard statistics
-$totalSpecies = (int) $pdo->query(
-    "SELECT COUNT(*) FROM species"
-)->fetchColumn();
+/* Dashboard summary */
+$totalSpecies = (int) $pdo->query("SELECT COUNT(*) FROM species")->fetchColumn();
+$totalFamilies = (int) $pdo->query("SELECT COUNT(*) FROM family")->fetchColumn();
+$totalRegions = (int) $pdo->query("SELECT COUNT(*) FROM region")->fetchColumn();
+$totalEndemic = (int) $pdo->query("SELECT COUNT(*) FROM species WHERE is_endemic = 'Yes'")->fetchColumn();
+$totalNonEndemic = (int) $pdo->query("SELECT COUNT(*) FROM species WHERE is_endemic = 'No'")->fetchColumn();
 
-$totalFamilies = (int) $pdo->query(
-    "SELECT COUNT(*) FROM family"
-)->fetchColumn();
-
-$totalRegions = (int) $pdo->query(
-    "SELECT COUNT(*) FROM region"
-)->fetchColumn();
-
-$totalEndemic = (int) $pdo->query(
-    "SELECT COUNT(*) FROM species WHERE is_endemic = 'Yes'"
-)->fetchColumn();
-
-// Species target
-$targetSpecies = 20;
-
-$progress = $targetSpecies > 0
-    ? min(100, ($totalSpecies / $targetSpecies) * 100)
-    : 0;
-
-
-// ======================================================
-// GRAPH 1: SPECIES BY FAMILY
-// ======================================================
-
-$familyQuery = $pdo->query("
-    SELECT
-        f.family_name,
-        COUNT(s.id) AS total
+/* Species grouped by family */
+$familyRows = $pdo->query("
+    SELECT f.family_name, COUNT(s.id) AS total
     FROM family f
     LEFT JOIN species s ON s.family_id = f.id
     GROUP BY f.id, f.family_name
+    HAVING COUNT(s.id) > 0
     ORDER BY total DESC, f.family_name ASC
-");
+")->fetchAll(PDO::FETCH_ASSOC);
 
-$familyLabels = [];
-$familyData = [];
-
-while ($row = $familyQuery->fetch(PDO::FETCH_ASSOC)) {
-    $familyLabels[] = $row['family_name'];
-    $familyData[] = (int) $row['total'];
-}
-
-
-// ======================================================
-// GRAPH 2: CONSERVATION STATUS
-// ======================================================
-
-$statusQuery = $pdo->query("
-    SELECT
-        COALESCE(cs.status_name, 'Unassigned') AS status_name,
-        COUNT(s.id) AS total
+/* Species grouped by conservation status */
+$statusRows = $pdo->query("
+    SELECT COALESCE(cs.status_name, 'Unassigned') AS status_name,
+           COUNT(s.id) AS total
     FROM species s
-    LEFT JOIN conservation_status cs
-        ON cs.id = s.status_id
-    GROUP BY cs.status_name
-    ORDER BY total DESC
-");
+    LEFT JOIN conservation_status cs ON cs.id = s.status_id
+    GROUP BY cs.id, cs.status_name
+    ORDER BY total DESC, status_name ASC
+")->fetchAll(PDO::FETCH_ASSOC);
 
-$statusLabels = [];
-$statusData = [];
-
-while ($row = $statusQuery->fetch(PDO::FETCH_ASSOC)) {
-    $statusLabels[] = $row['status_name'];
-    $statusData[] = (int) $row['total'];
-}
-
-
-// ======================================================
-// GRAPH 3: ENDEMICITY DISTRIBUTION
-// ======================================================
-
-$endemicQuery = $pdo->query("
+/* Endemicity summary */
+$endemicRows = $pdo->query("
     SELECT
         CASE
             WHEN is_endemic = 'Yes' THEN 'Philippine Endemic'
             WHEN is_endemic = 'No' THEN 'Non-Endemic'
             ELSE 'Not Specified'
-        END AS endemic_label,
+        END AS label,
         COUNT(*) AS total
     FROM species
-    GROUP BY endemic_label
-");
+    GROUP BY label
+    ORDER BY total DESC
+")->fetchAll(PDO::FETCH_ASSOC);
 
-$endemicLabels = [];
-$endemicData = [];
+/* Latest species records */
+$latestSpecies = $pdo->query("
+    SELECT s.id, s.common_name, s.scientific_name, f.family_name,
+           cs.status_name, s.is_endemic
+    FROM species s
+    LEFT JOIN family f ON f.id = s.family_id
+    LEFT JOIN conservation_status cs ON cs.id = s.status_id
+    ORDER BY s.id DESC
+    LIMIT 5
+")->fetchAll(PDO::FETCH_ASSOC);
 
-while ($row = $endemicQuery->fetch(PDO::FETCH_ASSOC)) {
-    $endemicLabels[] = $row['endemic_label'];
-    $endemicData[] = (int) $row['total'];
+$jsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE;
+$familyLabelsJSON = json_encode(array_column($familyRows, 'family_name'), $jsonFlags) ?: '[]';
+$familyDataJSON = json_encode(array_map('intval', array_column($familyRows, 'total')), $jsonFlags) ?: '[]';
+$statusLabelsJSON = json_encode(array_column($statusRows, 'status_name'), $jsonFlags) ?: '[]';
+$statusDataJSON = json_encode(array_map('intval', array_column($statusRows, 'total')), $jsonFlags) ?: '[]';
+$endemicLabelsJSON = json_encode(array_column($endemicRows, 'label'), $jsonFlags) ?: '[]';
+$endemicDataJSON = json_encode(array_map('intval', array_column($endemicRows, 'total')), $jsonFlags) ?: '[]';
+
+function h($value): string {
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 }
-
-
-// Safely encode graph data
-$familyLabelsJSON = json_encode(
-    $familyLabels,
-    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
-);
-
-$familyDataJSON = json_encode($familyData);
-
-$statusLabelsJSON = json_encode(
-    $statusLabels,
-    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
-);
-
-$statusDataJSON = json_encode($statusData);
-
-$endemicLabelsJSON = json_encode(
-    $endemicLabels,
-    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
-);
-
-$endemicDataJSON = json_encode($endemicData);
-
 ?>
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#082f49">
+    <title>Dashboard | PinoyDex</title>
 
-    <title>Admin Dashboard | PinoyDex</title>
-
-    <!-- CHART.JS -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
     <style>
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
+        :root {
+            --navy: #082f49;
+            --navy-2: #104b63;
+            --teal: #0d9488;
+            --aqua: #5eead4;
+            --blue: #2786c7;
+            --violet: #8064c9;
+            --amber: #e99a3d;
+            --red: #d96b72;
+            --ink: #17384b;
+            --muted: #718795;
+            --line: #e3edf1;
+            --page: #f2f6f8;
+            --white: #fff;
+            --shadow: 0 12px 32px rgba(8, 47, 73, .065);
         }
 
+        * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
-            font-family: Arial, Helvetica, sans-serif;
-            background: #f2f7fa;
-            color: #19394d;
+            min-height: 100vh;
+            color: var(--ink);
+            background: var(--page);
+            font-family: "DM Sans", sans-serif;
         }
-
-        /* SIDEBAR */
+        a { color: inherit; text-decoration: none; }
+        button { font: inherit; }
 
         .sidebar {
-            width: 260px;
-            height: 100vh;
-            position: fixed;
-            top: 0;
-            left: 0;
-            padding: 30px 20px;
-            background: linear-gradient(180deg, #062b43, #073b5c);
-            color: white;
-            z-index: 100;
-            display: flex;
-            flex-direction: column;
-            overflow-y: auto;
-        }
-
-        .logo {
-            font-size: 29px;
-            font-weight: 800;
-            margin-bottom: 8px;
-            letter-spacing: -1px;
-        }
-
-        .logo span {
-            color: #12b8b0;
-        }
-
-        .sidebar-subtitle {
-            color: #91b7c9;
-            font-size: 11px;
-            margin-bottom: 40px;
-            line-height: 1.6;
-        }
-
-        .menu-label {
-            font-size: 11px;
-            color: #8daebd;
-            margin: 15px 0 12px;
-            text-transform: uppercase;
-            letter-spacing: 1.5px;
-            font-weight: bold;
-        }
-
-        .sidebar a {
-            display: flex;
-            align-items: center;
-            gap: 13px;
-            padding: 14px 15px;
-            margin-bottom: 7px;
-            border-radius: 8px;
-            color: #d6e8ef;
-            text-decoration: none;
-            font-size: 14px;
-            transition: all .3s ease;
-        }
-
-        .sidebar a .nav-icon {
-            width: 23px;
-            text-align: center;
-            font-size: 17px;
-        }
-
-        .sidebar a:hover,
-        .sidebar a.active {
-            background: linear-gradient(135deg, #087e9b, #12a8b0);
-            color: white;
-            transform: translateX(4px);
-        }
-
-        .sidebar-bottom {
-            margin-top: auto;
-            padding-top: 25px;
-            border-top: 1px solid rgba(255,255,255,.12);
-        }
-
-        /* MAIN CONTENT */
-
-        .main {
-            margin-left: 260px;
-            padding: 30px 38px;
-            min-height: 100vh;
-        }
-
-        /* TOPBAR */
-
-        .topbar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 20px;
-            margin-bottom: 30px;
-        }
-
-        .page-heading h1 {
-            font-size: 28px;
-            color: #073b5c;
-            margin-bottom: 8px;
-        }
-
-        .page-heading p {
-            color: #8195a1;
-            font-size: 14px;
-        }
-
-        .admin-profile {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            padding: 10px 16px;
-            background: white;
-            border: 1px solid #e5edf1;
-            border-radius: 10px;
-        }
-
-        .admin-avatar {
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            background: linear-gradient(135deg, #087e9b, #12b8b0);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-weight: bold;
-            font-size: 17px;
-        }
-
-        .admin-info strong {
-            display: block;
-            color: #073b5c;
-            font-size: 13px;
-        }
-
-        .admin-info span {
-            color: #8a9da7;
-            font-size: 11px;
-        }
-
-        /* WELCOME BANNER */
-
-        .welcome-banner {
-            position: relative;
-            overflow: hidden;
-            min-height: 210px;
-            padding: 38px;
-            margin-bottom: 30px;
-            border-radius: 15px;
+            position: fixed; inset: 0 auto 0 0; z-index: 1000;
+            width: 258px; padding: 27px 18px 20px;
+            display: flex; flex-direction: column;
+            color: #d9eaf0;
             background:
-                linear-gradient(
-                    90deg,
-                    rgba(3, 35, 55, .93),
-                    rgba(3, 65, 85, .72)
-                ),
-                url("https://images.unsplash.com/photo-1546026423-cc4642628d2b?auto=format&fit=crop&w=1600&q=85");
-            background-size: cover;
-            background-position: center;
-            color: white;
+                radial-gradient(circle at 10% 5%, rgba(94,234,212,.16), transparent 27%),
+                linear-gradient(165deg, #06283d 0%, #0a3d53 58%, #07565d 100%);
+            transition: transform .28s ease;
         }
-
-        .welcome-banner h2 {
-            font-size: 27px;
-            margin-bottom: 12px;
-            color: white;
+        .brand { display: flex; align-items: center; gap: 12px; padding: 0 8px; }
+        .brand-mark {
+            width: 46px; height: 46px; display: grid; place-items: center;
+            color: var(--aqua); border: 1px solid rgba(94,234,212,.32);
+            border-radius: 14px; background: rgba(94,234,212,.12);
         }
-
-        .welcome-banner p {
-            color: #d9eef3;
-            font-size: 14px;
-            line-height: 1.8;
-            max-width: 580px;
+        .brand-mark i { width: 25px; height: 25px; }
+        .brand-name { color: #fff; font: 800 25px "Manrope", sans-serif; letter-spacing: -1.2px; }
+        .brand-name span { color: var(--aqua); }
+        .brand-caption {
+            margin: 9px 0 38px 66px; color: #91b7c4;
+            font-size: 9px; font-weight: 700; letter-spacing: 1.25px;
         }
-
-        .banner-label {
-            display: inline-block;
-            color: #8ef3e8;
-            font-size: 11px;
-            font-weight: bold;
-            letter-spacing: 2px;
-            margin-bottom: 13px;
+        .nav-label {
+            margin: 15px 12px 12px; color: #86aab8;
+            font-size: 10px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase;
         }
-
-        /* SECTION TITLE */
-
-        .section-title {
-            color: #073b5c;
-            font-size: 19px;
-            margin-bottom: 20px;
+        .nav-menu { display: grid; gap: 7px; }
+        .nav-menu a, .sidebar-bottom a {
+            display: flex; align-items: center; gap: 13px;
+            padding: 13px 14px; border-radius: 11px;
+            color: #c4d9e1; font-size: 13px; font-weight: 600;
+            transition: .2s ease;
         }
-
-        /* STATISTICS */
-
-        .stats {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 20px;
+        .nav-menu a i, .sidebar-bottom a i { width: 19px; height: 19px; }
+        .nav-menu a:hover, .sidebar-bottom a:hover { color: #fff; background: rgba(255,255,255,.09); }
+        .nav-menu a.active {
+            color: #fff; background: linear-gradient(110deg, #0d9488, #16b6a5);
+            box-shadow: 0 8px 20px rgba(13,148,136,.25);
         }
+        .sidebar-bottom { margin-top: auto; padding-top: 17px; border-top: 1px solid rgba(255,255,255,.13); }
+        .sidebar-bottom a:last-child { color: #ffc1c1; }
 
+        .main { min-height: 100vh; margin-left: 258px; padding: 28px 36px 24px; }
+        .topbar {
+            display: flex; align-items: center; justify-content: space-between; gap: 18px;
+            margin-bottom: 25px;
+        }
+        .topbar-left { display: flex; align-items: center; gap: 13px; }
+        .page-title { color: var(--navy); font: 800 25px "Manrope", sans-serif; letter-spacing: -.6px; }
+        .page-subtitle { margin-top: 5px; color: var(--muted); font-size: 12px; }
+        .menu-button {
+            display: none; width: 42px; height: 42px; place-items: center;
+            color: var(--navy); background: #fff; border: 1px solid var(--line); border-radius: 11px;
+        }
+        .profile {
+            display: flex; align-items: center; gap: 11px; padding: 8px 13px 8px 8px;
+            background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+        }
+        .avatar {
+            width: 39px; height: 39px; display: grid; place-items: center;
+            color: #fff; background: linear-gradient(135deg, #087e9b, #0d9488);
+            border-radius: 12px; font-weight: 800;
+        }
+        .profile strong { display: block; color: var(--navy); font-size: 12px; }
+        .profile span { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
+
+        .section-heading { display: flex; justify-content: space-between; align-items: end; gap: 15px; margin-bottom: 16px; }
+        .section-heading h2 { color: var(--navy); font: 800 17px "Manrope", sans-serif; }
+        .section-heading p { margin-top: 5px; color: var(--muted); font-size: 11px; }
+
+        .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 17px; }
         .stat-card {
-            position: relative;
-            overflow: hidden;
-            padding: 24px;
-            background: white;
-            border: 1px solid #e8eef2;
-            border-radius: 12px;
-            box-shadow: 0 4px 15px rgba(0, 40, 65, .035);
-            transition: all .3s ease;
+            position: relative; overflow: hidden; min-width: 0; padding: 21px;
+            background: #fff; border: 1px solid var(--line); border-radius: 16px;
+            box-shadow: var(--shadow); transition: transform .22s ease, box-shadow .22s ease;
         }
-
-        .stat-card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 10px 25px rgba(0, 40, 65, .09);
+        .stat-card:hover { transform: translateY(-4px); box-shadow: 0 16px 35px rgba(8,47,73,.10); }
+        .stat-card::after {
+            content: ""; position: absolute; width: 105px; height: 105px; right: -39px; bottom: -52px;
+            border-radius: 50%; background: var(--soft);
         }
-
-        .stat-top {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 22px;
-        }
-
+        .stat-top { display: flex; align-items: center; justify-content: space-between; }
         .stat-icon {
-            width: 47px;
-            height: 47px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 11px;
-            font-size: 22px;
+            width: 44px; height: 44px; display: grid; place-items: center;
+            color: var(--accent); background: var(--soft); border-radius: 13px;
         }
+        .stat-icon i { width: 21px; height: 21px; }
+        .stat-tag { color: var(--accent); background: var(--soft); padding: 5px 8px; border-radius: 20px; font-size: 9px; font-weight: 800; }
+        .stat-number { margin-top: 19px; color: var(--navy); font: 800 32px "Manrope", sans-serif; letter-spacing: -1px; }
+        .stat-label { margin-top: 5px; color: #607987; font-size: 11px; font-weight: 600; }
+        .stat-note { margin-top: 13px; color: #91a2ac; font-size: 10px; }
+        .blue { --accent: #2786c7; --soft: #e7f3fc; }
+        .teal { --accent: #0d9488; --soft: #e2f6f1; }
+        .violet { --accent: #8064c9; --soft: #f0ebfc; }
+        .amber { --accent: #d88a2f; --soft: #fff2df; }
 
-        .icon-blue {
-            background: #e5f3fa;
-        }
-
-        .icon-teal {
-            background: #e0f8f5;
-        }
-
-        .icon-purple {
-            background: #f0ebff;
-        }
-
-        .icon-orange {
-            background: #fff1e5;
-        }
-
-        .stat-card h2 {
-            color: #073b5c;
-            font-size: 32px;
-            margin-bottom: 7px;
-        }
-
-        .stat-card p {
-            color: #8295a0;
-            font-size: 13px;
-        }
-
-        .stat-description {
-            color: #12a8a0;
-            font-size: 11px;
-            margin-top: 13px;
-            font-weight: bold;
-        }
-
-        /* CHARTS */
-
-        .charts-section {
-            margin-top: 32px;
-        }
-
-        .charts-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 22px;
-        }
-
+        .analytics { margin-top: 32px; }
+        .chart-grid { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 17px; }
         .chart-card {
-            background: white;
-            padding: 25px;
-            border-radius: 12px;
-            border: 1px solid #e8eef2;
-            box-shadow: 0 4px 15px rgba(0, 40, 65, .035);
-            min-width: 0;
+            min-width: 0; padding: 21px; background: #fff;
+            border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
         }
+        .chart-card h3 { color: var(--navy); font-size: 13px; font-weight: 800; }
+        .chart-card p { margin-top: 5px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+        .chart-wrap { position: relative; height: 265px; margin-top: 17px; }
+        .chart-wrap.doughnut { height: 265px; }
 
-        .chart-card h3 {
-            color: #073b5c;
-            font-size: 17px;
-            margin-bottom: 8px;
+        .lower-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 17px; margin-top: 27px; }
+        .panel {
+            min-width: 0; padding: 22px; background: #fff;
+            border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
         }
+        .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+        .panel-head h3 { color: var(--navy); font: 800 14px "Manrope", sans-serif; }
+        .panel-head a { color: var(--teal); font-size: 10px; font-weight: 800; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+        th { padding: 11px 10px; color: #7b909b; background: #f6f9fa; text-align: left; font-size: 9px; letter-spacing: .7px; text-transform: uppercase; }
+        td { padding: 12px 10px; color: #456171; border-bottom: 1px solid #edf2f4; font-size: 10px; }
+        tbody tr:last-child td { border-bottom: 0; }
+        .fish-name { color: var(--navy); font-weight: 700; }
+        .scientific { margin-top: 3px; color: #8a9ba4; font-size: 9px; font-style: italic; }
+        .status-pill { display: inline-block; padding: 5px 8px; color: #087e75; background: #e2f6f1; border-radius: 20px; font-size: 9px; font-weight: 800; }
+        .status-pill.warning { color: #a96b1c; background: #fff2df; }
+        .status-pill.danger { color: #b84e58; background: #fdebed; }
+        .empty-state { padding: 22px; color: var(--muted); text-align: center; font-size: 11px; }
 
-        .chart-card .chart-description {
-            color: #8195a1;
-            font-size: 12px;
-            margin-bottom: 22px;
-            line-height: 1.6;
+        .quick-actions { display: grid; gap: 10px; }
+        .quick-action {
+            display: flex; align-items: center; justify-content: space-between; gap: 12px;
+            padding: 13px; color: #355568; background: #f7fafb;
+            border: 1px solid #e8eff2; border-radius: 12px; transition: .2s ease;
         }
+        .quick-action:hover { color: var(--teal); background: #eaf8f5; border-color: #c7eae2; transform: translateX(3px); }
+        .quick-action-label { display: flex; align-items: center; gap: 11px; font-size: 11px; font-weight: 700; }
+        .quick-action-label i { width: 18px; height: 18px; color: var(--teal); }
+        .quick-action > i { width: 16px; height: 16px; color: #8da2ad; }
+        .quick-note { margin-top: 15px; padding: 13px; color: #55717e; background: #eff8fa; border-radius: 11px; font-size: 10px; line-height: 1.7; }
 
-        .chart-container {
-            position: relative;
-            height: 310px;
-            width: 100%;
+        .footer {
+            display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+            margin-top: 30px; padding: 17px 0; border-top: 1px solid #dfe9ed;
+            color: #8296a0; font-size: 10px;
         }
+        .overlay { display: none; position: fixed; inset: 0; z-index: 999; background: rgba(3,24,36,.55); }
+        .overlay.show { display: block; }
 
-        .chart-card.full-width {
-            grid-column: 1 / -1;
+        @media (max-width: 1250px) {
+            .stats-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+            .chart-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+            .chart-card:first-child { grid-column: 1 / -1; }
         }
-
-        .chart-card.full-width .chart-container {
-            height: 340px;
+        @media (max-width: 950px) {
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.open { transform: translateX(0); }
+            .main { margin-left: 0; padding: 24px; }
+            .menu-button { display: grid; }
+            .lower-grid { grid-template-columns: 1fr; }
         }
-
-        /* CONTENT PANELS */
-
-        .dashboard-grid {
-            display: grid;
-            grid-template-columns: 1.4fr 1fr;
-            gap: 22px;
-            margin-top: 30px;
+        @media (max-width: 620px) {
+            .main { padding: 18px 14px; }
+            .topbar { align-items: flex-start; }
+            .page-title { font-size: 20px; }
+            .page-subtitle { max-width: 220px; line-height: 1.5; }
+            .profile { padding: 6px; }
+            .profile > div:last-child { display: none; }
+            .welcome { align-items: flex-start; flex-direction: column; padding: 24px 21px; }
+            .welcome-date { align-self: flex-start; }
+            .stats-grid, .chart-grid { grid-template-columns: 1fr; }
+            .chart-card:first-child { grid-column: auto; }
+            .stat-card { padding: 18px; }
+            .chart-card, .panel { padding: 17px; }
+            .chart-wrap, .chart-wrap.doughnut { height: 245px; }
+            .footer { flex-direction: column; }
         }
-
-        .content-card {
-            background: white;
-            padding: 27px;
-            border-radius: 12px;
-            border: 1px solid #e8eef2;
-            box-shadow: 0 4px 15px rgba(0, 40, 65, .035);
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { transition-duration: .01ms !important; scroll-behavior: auto !important; }
         }
-
-        .content-card h2 {
-            color: #073b5c;
-            font-size: 18px;
-            margin-bottom: 12px;
-        }
-
-        .content-card p {
-            color: #718795;
-            font-size: 13px;
-            line-height: 1.8;
-        }
-
-        /* PROGRESS BAR */
-
-        .progress-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin: 22px 0 12px;
-            font-size: 13px;
-            gap: 10px;
-        }
-
-        .progress-header strong {
-            color: #073b5c;
-        }
-
-        .progress-track {
-            width: 100%;
-            height: 10px;
-            background: #eaf1f5;
-            border-radius: 20px;
-            overflow: hidden;
-        }
-
-        .progress-fill {
-            height: 100%;
-            background: linear-gradient(90deg, #087e9b, #12b8b0);
-            border-radius: 20px;
-            transition: width .5s ease;
-        }
-
-        /* QUICK LINKS */
-
-        .quick-links {
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-            margin-top: 18px;
-        }
-
-        .quick-links a {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 14px;
-            background: #f4f9fb;
-            border-radius: 8px;
-            color: #31566b;
-            text-decoration: none;
-            font-size: 13px;
-            transition: .3s ease;
-        }
-
-        .quick-links a:hover {
-            background: #e3f5f7;
-            color: #008eae;
-            transform: translateX(4px);
-        }
-
-        /* FOOTER */
-
-        .dashboard-footer {
-            margin-top: 35px;
-            padding: 20px 0;
-            border-top: 1px solid #e2ebef;
-            color: #91a3ad;
-            font-size: 12px;
-            text-align: center;
-        }
-
-        /* RESPONSIVE */
-
-        @media (max-width: 1150px) {
-            .stats {
-                grid-template-columns: repeat(2, 1fr);
-            }
-
-            .dashboard-grid,
-            .charts-grid {
-                grid-template-columns: 1fr;
-            }
-
-            .chart-card.full-width {
-                grid-column: auto;
-            }
-        }
-
-        @media (max-width: 750px) {
-            .sidebar {
-                position: relative;
-                width: 100%;
-                height: auto;
-                min-height: auto;
-                padding: 22px;
-            }
-
-            .sidebar-subtitle {
-                margin-bottom: 20px;
-            }
-
-            .sidebar a {
-                display: inline-flex;
-                width: auto;
-                margin-right: 5px;
-                padding: 11px;
-            }
-
-            .sidebar-bottom {
-                margin-top: 15px;
-            }
-
-            .main {
-                margin-left: 0;
-                padding: 22px 16px;
-            }
-
-            .welcome-banner {
-                padding: 27px 22px;
-            }
-
-            .welcome-banner h2 {
-                font-size: 23px;
-            }
-        }
-
-        @media (max-width: 480px) {
-            .stats {
-                grid-template-columns: 1fr;
-            }
-
-            .topbar {
-                align-items: flex-start;
-            }
-
-            .page-heading h1 {
-                font-size: 24px;
-            }
-
-            .admin-profile {
-                width: 100%;
-            }
-
-            .chart-container {
-                height: 260px;
-            }
-        }
-
     </style>
 </head>
-
 <body>
-
-<!-- SIDEBAR -->
-
-<aside class="sidebar">
-
-    <div class="logo">
-        Pinoy<span>Dex</span>
+<aside class="sidebar" id="sidebar">
+    <div class="brand">
+        <div class="brand-mark"><i data-lucide="fish"></i></div>
+        <div class="brand-name">Pinoy<span>Dex</span></div>
     </div>
+    <div class="brand-caption">REEF FISH DATABASE</div>
 
-    <div class="sidebar-subtitle">
-        Reef Fish Database Administration
-    </div>
-
-    <p class="menu-label">Main Menu</p>
-
-    <a href="dashboard.php" class="active">
-        <span class="nav-icon">▦</span>
-        Dashboard
-    </a>
-
-    <a href="species.php">
-        <span class="nav-icon">🐠</span>
-        Manage Species
-    </a>
-
-    <a href="families.php">
-        <span class="nav-icon">🧬</span>
-        Manage Families
-    </a>
-
-    <a href="regions.php">
-        <span class="nav-icon">🌊</span>
-        Manage Regions
-    </a>
+    <div class="nav-label">Workspace</div>
+    <nav class="nav-menu" aria-label="Admin navigation">
+        <a class="active" href="dashboard.php"><i data-lucide="layout-dashboard"></i>Dashboard</a>
+        <a href="species.php"><i data-lucide="fish"></i>Manage Species</a>
+        <a href="families.php"><i data-lucide="dna"></i>Manage Families</a>
+        <a href="regions.php"><i data-lucide="map"></i>Manage Regions</a>
+    </nav>
 
     <div class="sidebar-bottom">
-
-        <p class="menu-label">Website</p>
-
-        <a href="../index.php" target="_blank">
-            <span class="nav-icon">🌐</span>
-            View Website
-        </a>
-
-        <a href="logout.php">
-            <span class="nav-icon">↪</span>
-            Logout
-        </a>
-
+        <div class="nav-label">Website</div>
+        <a href="../index.php" target="_blank" rel="noopener noreferrer"><i data-lucide="globe"></i>View Public Website</a>
+        <a href="logout.php"><i data-lucide="log-out"></i>Logout</a>
     </div>
-
 </aside>
 
-
-<!-- MAIN CONTENT -->
+<div class="overlay" id="overlay"></div>
 
 <main class="main">
-
-    <!-- TOPBAR -->
-
     <header class="topbar">
-
-        <div class="page-heading">
-            <h1>Dashboard Overview</h1>
-
-            <p>
-                Monitor and manage your Philippine reef fish database.
-            </p>
-        </div>
-
-        <div class="admin-profile">
-
-            <div class="admin-avatar">
-                <?= htmlspecialchars($adminInitial) ?>
+        <div class="topbar-left">
+            <button class="menu-button" id="menuButton" type="button" aria-label="Open navigation" aria-expanded="false">
+                <i data-lucide="menu"></i>
+            </button>
+            <div>
+                <h1 class="page-title">Dashboard Overview</h1>
+                <p class="page-subtitle">Monitor your Philippine reef fish biodiversity records.</p>
             </div>
-
-            <div class="admin-info">
-                <strong>
-                    <?= htmlspecialchars($adminName) ?>
-                </strong>
-
-                <span>Administrator</span>
-            </div>
-
         </div>
-
+        <div class="profile">
+            <div class="avatar"><?= h($adminInitial) ?></div>
+            <div><strong><?= h($adminName) ?></strong><span>System Administrator</span></div>
+        </div>
     </header>
 
+    <section aria-labelledby="summary-title">
+        <div class="section-heading">
+            <div>
+                <h2 id="summary-title">Database at a Glance</h2>
+                <p>A live summary of the records currently stored in PinoyDex.</p>
+            </div>
+        </div>
 
-    <!-- WELCOME BANNER -->
-
-    <section class="welcome-banner">
-
-        <span class="banner-label">
-            PHILIPPINE MARINE BIODIVERSITY
-        </span>
-
-        <h2>Welcome back, <?= htmlspecialchars($adminName) ?>!</h2>
-
-        <p>
-            Manage your reef fish species, classifications,
-            conservation information, and geographic distribution
-            through your PinoyDex administration dashboard.
-        </p>
-
+        <div class="stats-grid">
+            <article class="stat-card blue">
+                <div class="stat-top"><div class="stat-icon"><i data-lucide="fish"></i></div><span class="stat-tag">DATABASE</span></div>
+                <div class="stat-number"><?= number_format($totalSpecies) ?></div>
+                <div class="stat-label">Recorded Species</div>
+                <div class="stat-note">Total fish species entries</div>
+            </article>
+            <article class="stat-card teal">
+                <div class="stat-top"><div class="stat-icon"><i data-lucide="dna"></i></div><span class="stat-tag">TAXONOMY</span></div>
+                <div class="stat-number"><?= number_format($totalFamilies) ?></div>
+                <div class="stat-label">Fish Families</div>
+                <div class="stat-note">Families represented in the database</div>
+            </article>
+            <article class="stat-card violet">
+                <div class="stat-top"><div class="stat-icon"><i data-lucide="map-pin"></i></div><span class="stat-tag">LOCATION</span></div>
+                <div class="stat-number"><?= number_format($totalRegions) ?></div>
+                <div class="stat-label">Distribution Regions</div>
+                <div class="stat-note">Regions available for species records</div>
+            </article>
+            <article class="stat-card amber">
+                <div class="stat-top"><div class="stat-icon"><i data-lucide="star"></i></div><span class="stat-tag">ENDEMIC</span></div>
+                <div class="stat-number"><?= number_format($totalEndemic) ?></div>
+                <div class="stat-label">Philippine Endemic Species</div>
+                <div class="stat-note"><?= number_format($totalNonEndemic) ?> non-endemic records</div>
+            </article>
+        </div>
     </section>
 
-
-    <!-- STATISTICS -->
-
-    <h2 class="section-title">
-        Database Statistics
-    </h2>
-
-    <section class="stats">
-
-        <div class="stat-card">
-
-            <div class="stat-top">
-                <div class="stat-icon icon-blue">🐠</div>
+    <section class="analytics" aria-labelledby="analytics-title">
+        <div class="section-heading">
+            <div>
+                <h2 id="analytics-title">Biodiversity Analytics</h2>
+                <p>Visual summaries of family classification, conservation status, and endemicity.</p>
             </div>
-
-            <h2><?= number_format($totalSpecies) ?></h2>
-
-            <p>Total Registered Species</p>
-
-            <div class="stat-description">
-                SPECIES DATABASE
-            </div>
-
         </div>
-
-
-        <div class="stat-card">
-
-            <div class="stat-top">
-                <div class="stat-icon icon-teal">🧬</div>
-            </div>
-
-            <h2><?= number_format($totalFamilies) ?></h2>
-
-            <p>Fish Families</p>
-
-            <div class="stat-description">
-                CLASSIFICATIONS
-            </div>
-
-        </div>
-
-
-        <div class="stat-card">
-
-            <div class="stat-top">
-                <div class="stat-icon icon-purple">🌍</div>
-            </div>
-
-            <h2><?= number_format($totalRegions) ?></h2>
-
-            <p>Geographic Regions</p>
-
-            <div class="stat-description">
-                DISTRIBUTION AREAS
-            </div>
-
-        </div>
-
-
-        <div class="stat-card">
-
-            <div class="stat-top">
-                <div class="stat-icon icon-orange">⭐</div>
-            </div>
-
-            <h2><?= number_format($totalEndemic) ?></h2>
-
-            <p>Philippine Endemic Species</p>
-
-            <div class="stat-description">
-                ENDEMIC RECORDS
-            </div>
-
-        </div>
-
-    </section>
-
-
-    <!-- CHARTS -->
-
-    <section class="charts-section">
-
-        <h2 class="section-title">
-            Database Analytics
-        </h2>
-
-        <div class="charts-grid">
-
-            <!-- SPECIES BY FAMILY -->
-
-            <div class="chart-card full-width">
-
-                <h3>Species by Family</h3>
-
-                <p class="chart-description">
-                    Distribution of registered fish species across their taxonomic families.
-                </p>
-
-                <div class="chart-container">
-                    <canvas id="familyChart"></canvas>
-                </div>
-
-            </div>
-
-
-            <!-- CONSERVATION STATUS -->
-
-            <div class="chart-card">
-
-                <h3>Conservation Status Distribution</h3>
-
-                <p class="chart-description">
-                    Number of fish species under each recorded conservation category.
-                </p>
-
-                <div class="chart-container">
-                    <canvas id="statusChart"></canvas>
-                </div>
-
-            </div>
-
-
-            <!-- ENDEMICITY -->
-
-            <div class="chart-card">
-
+        <div class="chart-grid">
+            <article class="chart-card">
+                <h3>Species by Fish Family</h3>
+                <p>Number of recorded species within each family.</p>
+                <div class="chart-wrap"><canvas id="familyChart" aria-label="Bar chart showing species by fish family"></canvas></div>
+            </article>
+            <article class="chart-card">
+                <h3>Conservation Status</h3>
+                <p>Species distribution by recorded conservation category.</p>
+                <div class="chart-wrap doughnut"><canvas id="statusChart" aria-label="Doughnut chart showing conservation status"></canvas></div>
+            </article>
+            <article class="chart-card">
                 <h3>Endemicity Distribution</h3>
+                <p>Comparison of endemic and non-endemic species records.</p>
+                <div class="chart-wrap doughnut"><canvas id="endemicChart" aria-label="Pie chart showing endemicity distribution"></canvas></div>
+            </article>
+        </div>
+    </section>
 
-                <p class="chart-description">
-                    Comparison of Philippine endemic and non-endemic species.
-                </p>
-
-                <div class="chart-container">
-                    <canvas id="endemicChart"></canvas>
+    <section class="lower-grid">
+        <article class="panel">
+            <div class="panel-head">
+                <h3>Recently Added Species</h3>
+                <a href="species.php">View all species&nbsp; →</a>
+            </div>
+            <?php if ($latestSpecies): ?>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Species</th><th>Family</th><th>Conservation</th><th>Endemicity</th></tr></thead>
+                        <tbody>
+                        <?php foreach ($latestSpecies as $fish): ?>
+                            <?php
+                            $status = strtolower((string) ($fish['status_name'] ?? ''));
+                            $statusClass = in_array($status, ['endangered', 'critically endangered'], true) ? 'danger' :
+                                (in_array($status, ['vulnerable', 'near threatened'], true) ? 'warning' : '');
+                            ?>
+                            <tr>
+                                <td>
+                                    <div class="fish-name"><?= h($fish['common_name']) ?></div>
+                                    <div class="scientific"><?= h($fish['scientific_name']) ?></div>
+                                </td>
+                                <td><?= h($fish['family_name'] ?? 'Unassigned') ?></td>
+                                <td><span class="status-pill <?= h($statusClass) ?>"><?= h($fish['status_name'] ?? 'Unassigned') ?></span></td>
+                                <td><?= ($fish['is_endemic'] ?? '') === 'Yes' ? 'Endemic' : 'Non-endemic' ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
                 </div>
+            <?php else: ?>
+                <div class="empty-state">No species records have been added yet.</div>
+            <?php endif; ?>
+        </article>
 
+        <article class="panel">
+            <div class="panel-head"><h3>Quick Actions</h3></div>
+            <div class="quick-actions">
+                <a class="quick-action" href="species.php">
+                    <span class="quick-action-label"><i data-lucide="fish"></i>Manage Species</span><i data-lucide="arrow-up-right"></i>
+                </a>
+                <a class="quick-action" href="families.php">
+                    <span class="quick-action-label"><i data-lucide="dna"></i>Manage Fish Families</span><i data-lucide="arrow-up-right"></i>
+                </a>
+                <a class="quick-action" href="regions.php">
+                    <span class="quick-action-label"><i data-lucide="map"></i>Manage Regions</span><i data-lucide="arrow-up-right"></i>
+                </a>
+                <a class="quick-action" href="../index.php" target="_blank" rel="noopener noreferrer">
+                    <span class="quick-action-label"><i data-lucide="external-link"></i>Open Public Website</span><i data-lucide="arrow-up-right"></i>
+                </a>
             </div>
-
-        </div>
-
+            <div class="quick-note">Keep species names, classifications, conservation categories, and distribution details accurate and supported by reliable references.</div>
+        </article>
     </section>
 
-
-    <!-- DASHBOARD DETAILS -->
-
-    <section class="dashboard-grid">
-
-        <!-- SPECIES PROGRESS -->
-
-        <div class="content-card">
-
-            <h2>Species Collection Progress</h2>
-
-            <p>
-                Your PinoyDex project aims to document at least
-                20 Philippine reef fish species.
-            </p>
-
-            <div class="progress-header">
-
-                <strong>Species Collection</strong>
-
-                <span>
-                    <?= $totalSpecies ?> / <?= $targetSpecies ?>
-                </span>
-
-            </div>
-
-            <div class="progress-track">
-
-                <div
-                    class="progress-fill"
-                    style="width: <?= $progress ?>%;"
-                ></div>
-
-            </div>
-
-            <p style="margin-top: 15px;">
-                <?= round($progress, 1) ?>% of your species collection target reached.
-            </p>
-
-        </div>
-
-
-        <!-- QUICK ACTIONS -->
-
-        <div class="content-card">
-
-            <h2>Quick Actions</h2>
-
-            <p>
-                Quickly access the main administration features.
-            </p>
-
-            <div class="quick-links">
-
-                <a href="species.php">
-                    <span>🐠 Manage Species</span>
-                    <span>→</span>
-                </a>
-
-                <a href="families.php">
-                    <span>🧬 Manage Families</span>
-                    <span>→</span>
-                </a>
-
-                <a href="regions.php">
-                    <span>🌊 Manage Regions</span>
-                    <span>→</span>
-                </a>
-
-                <a href="../index.php" target="_blank">
-                    <span>🌐 Open Public Website</span>
-                    <span>→</span>
-                </a>
-
-            </div>
-
-        </div>
-
-    </section>
-
-
-    <!-- FOOTER -->
-
-    <footer class="dashboard-footer">
-
-        &copy; <?= date('Y') ?> PinoyDex Admin Dashboard.
-        Philippine Reef Fish Biodiversity Database.
-
+    <footer class="footer">
+        <span>&copy; <?= date('Y') ?> PinoyDex Administration</span>
+        <span>Philippine Reef Fish Biodiversity Database</span>
     </footer>
-
 </main>
 
-
-<!-- CHART.JS CONFIGURATION -->
-
 <script>
+document.addEventListener('DOMContentLoaded', () => {
+    if (window.lucide) window.lucide.createIcons();
 
-const familyLabels = <?= $familyLabelsJSON ?: '[]' ?>;
-const familyData = <?= $familyDataJSON ?: '[]' ?>;
+    const sidebar = document.getElementById('sidebar');
+    const overlay = document.getElementById('overlay');
+    const menuButton = document.getElementById('menuButton');
 
-const statusLabels = <?= $statusLabelsJSON ?: '[]' ?>;
-const statusData = <?= $statusDataJSON ?: '[]' ?>;
+    function setMenu(open) {
+        sidebar.classList.toggle('open', open);
+        overlay.classList.toggle('show', open);
+        menuButton.setAttribute('aria-expanded', String(open));
+        document.body.style.overflow = open ? 'hidden' : '';
+    }
 
-const endemicLabels = <?= $endemicLabelsJSON ?: '[]' ?>;
-const endemicData = <?= $endemicDataJSON ?: '[]' ?>;
+    menuButton.addEventListener('click', () => setMenu(!sidebar.classList.contains('open')));
+    overlay.addEventListener('click', () => setMenu(false));
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') setMenu(false);
+    });
+    window.addEventListener('resize', () => {
+        if (window.innerWidth > 950) setMenu(false);
+    });
 
+    if (typeof Chart === 'undefined') return;
 
-// Common chart settings
+    const familyLabels = <?= $familyLabelsJSON ?>;
+    const familyData = <?= $familyDataJSON ?>;
+    const statusLabels = <?= $statusLabelsJSON ?>;
+    const statusData = <?= $statusDataJSON ?>;
+    const endemicLabels = <?= $endemicLabelsJSON ?>;
+    const endemicData = <?= $endemicDataJSON ?>;
 
-Chart.defaults.font.family = 'Arial, Helvetica, sans-serif';
-Chart.defaults.color = '#718795';
+    Chart.defaults.font.family = '"DM Sans", sans-serif';
+    Chart.defaults.color = '#718795';
+    Chart.defaults.font.size = 10;
 
+    const palette = ['#0d9488', '#2786c7', '#8064c9', '#e99a3d', '#d96b72', '#64a77b', '#78909c', '#d0b35a', '#3d8caa', '#9b78bd'];
+    const tooltip = {
+        backgroundColor: '#082f49',
+        titleColor: '#fff',
+        bodyColor: '#e4f0f3',
+        padding: 11,
+        cornerRadius: 9,
+        displayColors: true
+    };
 
-// GRAPH 1: SPECIES BY FAMILY
-
-new Chart(document.getElementById('familyChart'), {
-
-    type: 'bar',
-
-    data: {
-        labels: familyLabels,
-
-        datasets: [{
-            label: 'Number of Species',
-            data: familyData,
-
-            backgroundColor: '#12a8b0',
-            borderColor: '#087e9b',
-            borderWidth: 1,
-            borderRadius: 6,
-            maxBarThickness: 55
-        }]
-    },
-
-    options: {
-
-        responsive: true,
-        maintainAspectRatio: false,
-
-        plugins: {
-            legend: {
-                display: false
+    const familyCanvas = document.getElementById('familyChart');
+    if (familyCanvas && familyLabels.length) {
+        new Chart(familyCanvas, {
+            type: 'bar',
+            data: {
+                labels: familyLabels,
+                datasets: [{
+                    label: 'Species',
+                    data: familyData,
+                    backgroundColor: familyLabels.map((_, i) => palette[i % palette.length]),
+                    borderRadius: 7,
+                    borderSkipped: false,
+                    maxBarThickness: 32
+                }]
             },
-
-            tooltip: {
-                enabled: true
-            }
-        },
-
-        scales: {
-
-            y: {
-                beginAtZero: true,
-
-                ticks: {
-                    precision: 0
-                },
-
-                grid: {
-                    color: '#edf2f5'
-                },
-
-                title: {
-                    display: true,
-                    text: 'Number of Species'
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false }, tooltip },
+                scales: {
+                    x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#edf2f5' } },
+                    y: { grid: { display: false }, ticks: { autoSkip: false } }
                 }
+            }
+        });
+    } else if (familyCanvas) {
+        familyCanvas.parentElement.innerHTML = '<div class="empty-state">No family records are available for charting.</div>';
+    }
+
+    function makeDoughnut(canvasId, labels, values, type) {
+        const canvas = document.getElementById(canvasId);
+        if (!canvas) return;
+        if (!labels.length) {
+            canvas.parentElement.innerHTML = '<div class="empty-state">No data available.</div>';
+            return;
+        }
+        new Chart(canvas, {
+            type,
+            data: {
+                labels,
+                datasets: [{
+                    data: values,
+                    backgroundColor: labels.map((_, i) => palette[i % palette.length]),
+                    borderColor: '#fff',
+                    borderWidth: 3,
+                    hoverOffset: 7
+                }]
             },
-
-            x: {
-                grid: {
-                    display: false
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: { padding: 14, usePointStyle: true, pointStyle: 'circle', boxWidth: 8 }
+                    },
+                    tooltip
                 }
             }
-
-        }
-
+        });
     }
 
+    makeDoughnut('statusChart', statusLabels, statusData, 'doughnut');
+    makeDoughnut('endemicChart', endemicLabels, endemicData, 'doughnut');
 });
-
-
-// GRAPH 2: CONSERVATION STATUS
-
-new Chart(document.getElementById('statusChart'), {
-
-    type: 'doughnut',
-
-    data: {
-
-        labels: statusLabels,
-
-        datasets: [{
-
-            data: statusData,
-
-            backgroundColor: [
-                '#12a8b0',
-                '#087e9b',
-                '#7656c9',
-                '#ed9b42',
-                '#e65c64',
-                '#64a77b',
-                '#91a3ad',
-                '#c5a54a'
-            ],
-
-            borderWidth: 2,
-            borderColor: '#ffffff',
-            hoverOffset: 8
-
-        }]
-
-    },
-
-    options: {
-
-        responsive: true,
-        maintainAspectRatio: false,
-
-        plugins: {
-
-            legend: {
-                position: 'bottom',
-
-                labels: {
-                    padding: 18,
-                    usePointStyle: true
-                }
-            }
-
-        }
-
-    }
-
-});
-
-
-// GRAPH 3: ENDEMICITY DISTRIBUTION
-
-new Chart(document.getElementById('endemicChart'), {
-
-    type: 'pie',
-
-    data: {
-
-        labels: endemicLabels,
-
-        datasets: [{
-
-            data: endemicData,
-
-            backgroundColor: [
-                '#12a8b0',
-                '#7656c9',
-                '#ed9b42'
-            ],
-
-            borderWidth: 2,
-            borderColor: '#ffffff',
-            hoverOffset: 8
-
-        }]
-
-    },
-
-    options: {
-
-        responsive: true,
-        maintainAspectRatio: false,
-
-        plugins: {
-
-            legend: {
-                position: 'bottom',
-
-                labels: {
-                    padding: 18,
-                    usePointStyle: true
-                }
-            }
-
-        }
-
-    }
-
-});
-
 </script>
-
 </body>
 </html>

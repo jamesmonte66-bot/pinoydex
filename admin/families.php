@@ -7,14 +7,20 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../config/database.php';
 
-// Protect page
+// =============================================
+// AUTHENTICATION
+// =============================================
+
 if (!isset($_SESSION['admin_id'])) {
-    header("Location: login.php");
+    header('Location: login.php');
     exit;
 }
 
-// Escape output
-function escape(mixed $value): string
+// =============================================
+// HELPER FUNCTION
+// =============================================
+
+function escape($value): string
 {
     return htmlspecialchars(
         (string)($value ?? ''),
@@ -23,16 +29,25 @@ function escape(mixed $value): string
     );
 }
 
-$error = '';
+// =============================================
+// CSRF PROTECTION
+// =============================================
 
-// Generate CSRF token
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
 $csrfToken = $_SESSION['csrf_token'];
 
-// Handle CRUD operations
+$error = '';
+$formName = '';
+$editFamily = null;
+$editId = null;
+
+// =============================================
+// HANDLE POST REQUESTS
+// =============================================
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $token = $_POST['csrf_token'] ?? '';
@@ -42,21 +57,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         !is_string($token) ||
         !hash_equals($csrfToken, $token)
     ) {
-        $error = 'Invalid request. Please try again.';
+        $error = 'Invalid request. Please refresh the page and try again.';
+
     } else {
 
         try {
 
-            // CREATE FAMILY
+            // =================================
+            // ADD FAMILY
+            // =================================
+
             if ($action === 'add') {
 
                 $familyName = $_POST['family_name'] ?? '';
+
                 $familyName = is_string($familyName)
                     ? trim($familyName)
                     : '';
 
+                $formName = $familyName;
+
                 if ($familyName === '') {
+
                     $error = 'Please enter a family name.';
+
+                } elseif (mb_strlen($familyName) > 150) {
+
+                    $error = 'Family name must not exceed 150 characters.';
+
                 } else {
 
                     $stmt = $pdo->prepare("
@@ -65,15 +93,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ");
 
                     $stmt->execute([
-                        'family_name' => $familyName
+                        ':family_name' => $familyName
                     ]);
 
-                    header("Location: families.php?added=1");
+                    header('Location: families.php?added=1');
                     exit;
                 }
             }
 
+            // =================================
             // UPDATE FAMILY
+            // =================================
+
             elseif ($action === 'update') {
 
                 $familyId = filter_var(
@@ -82,14 +113,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
 
                 $familyName = $_POST['family_name'] ?? '';
+
                 $familyName = is_string($familyName)
                     ? trim($familyName)
                     : '';
 
+                $formName = $familyName;
+                $editId = $familyId ?: null;
+
                 if (!$familyId || $familyId < 1) {
+
                     $error = 'Invalid family selected.';
+
                 } elseif ($familyName === '') {
+
                     $error = 'Please enter a family name.';
+
+                } elseif (mb_strlen($familyName) > 150) {
+
+                    $error = 'Family name must not exceed 150 characters.';
+
                 } else {
 
                     $check = $pdo->prepare("
@@ -99,11 +142,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ");
 
                     $check->execute([
-                        'id' => $familyId
+                        ':id' => $familyId
                     ]);
 
-                    if (!$check->fetch()) {
-                        $error = 'Family not found.';
+                    if (!$check->fetchColumn()) {
+
+                        $error = 'The selected family does not exist.';
+
                     } else {
 
                         $stmt = $pdo->prepare("
@@ -113,17 +158,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ");
 
                         $stmt->execute([
-                            'family_name' => $familyName,
-                            'id' => $familyId
+                            ':family_name' => $familyName,
+                            ':id' => $familyId
                         ]);
 
-                        header("Location: families.php?updated=1");
+                        header('Location: families.php?updated=1');
                         exit;
                     }
                 }
             }
 
+            // =================================
             // DELETE FAMILY
+            // =================================
+
             elseif ($action === 'delete') {
 
                 $familyId = filter_var(
@@ -132,97 +180,137 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
 
                 if (!$familyId || $familyId < 1) {
+
                     $error = 'Invalid family selected.';
+
                 } else {
 
-                    // Check if family has assigned species
                     $check = $pdo->prepare("
-                        SELECT COUNT(*)
-                        FROM species
-                        WHERE family_id = :family_id
+                        SELECT id
+                        FROM family
+                        WHERE id = :id
                     ");
 
                     $check->execute([
-                        'family_id' => $familyId
+                        ':id' => $familyId
                     ]);
 
-                    $assignedSpecies = (int)$check->fetchColumn();
+                    if (!$check->fetchColumn()) {
 
-                    if ($assignedSpecies > 0) {
-
-                        $error = 'Cannot delete this family because '
-                               . $assignedSpecies
-                               . ' species are assigned to it. '
-                               . 'Reassign or remove those species first.';
+                        $error = 'The selected family does not exist.';
 
                     } else {
 
-                        $stmt = $pdo->prepare("
-                            DELETE FROM family
-                            WHERE id = :id
+                        // Check assigned species
+
+                        $checkSpecies = $pdo->prepare("
+                            SELECT COUNT(*)
+                            FROM species
+                            WHERE family_id = :family_id
                         ");
 
-                        $stmt->execute([
-                            'id' => $familyId
+                        $checkSpecies->execute([
+                            ':family_id' => $familyId
                         ]);
 
-                        if ($stmt->rowCount() > 0) {
-                            header("Location: families.php?deleted=1");
-                            exit;
+                        $speciesCount = (int)$checkSpecies->fetchColumn();
+
+                        if ($speciesCount > 0) {
+
+                            $error = 'This family cannot be deleted because '
+                                . $speciesCount
+                                . ' species are assigned to it. Reassign those species first.';
+
                         } else {
-                            $error = 'Family not found.';
+
+                            $delete = $pdo->prepare("
+                                DELETE FROM family
+                                WHERE id = :id
+                            ");
+
+                            $delete->execute([
+                                ':id' => $familyId
+                            ]);
+
+                            if ($delete->rowCount() > 0) {
+
+                                header('Location: families.php?deleted=1');
+                                exit;
+
+                            } else {
+
+                                $error = 'Family could not be deleted.';
+
+                            }
                         }
                     }
                 }
             }
 
+            else {
+
+                $error = 'Invalid operation requested.';
+
+            }
+
         } catch (PDOException $e) {
 
+            error_log(
+                'PinoyDex family management error: ' . $e->getMessage()
+            );
+
             if ($e->getCode() === '23000') {
-                $error = 'This family already exists or cannot be deleted.';
+
+                $error = 'This family name already exists or the record is still being used.';
+
             } else {
 
-                error_log(
-                    'PinoyDex family CRUD error: ' . $e->getMessage()
-                );
-
                 $error = 'Unable to complete the operation. Please try again.';
+
             }
         }
     }
 }
 
-// Get family being edited
-$editFamily = null;
+// =============================================
+// LOAD FAMILY FOR EDITING
+// =============================================
 
-if (isset($_GET['edit'])) {
+if ($editId === null && isset($_GET['edit'])) {
 
     $editId = filter_var(
         $_GET['edit'],
         FILTER_VALIDATE_INT
     );
+}
 
-    if ($editId && $editId > 0) {
+if ($editId && $editId > 0) {
 
-        $stmt = $pdo->prepare("
-            SELECT id, family_name
-            FROM family
-            WHERE id = :id
-        ");
+    $stmt = $pdo->prepare("
+        SELECT id, family_name
+        FROM family
+        WHERE id = :id
+    ");
 
-        $stmt->execute([
-            'id' => $editId
-        ]);
+    $stmt->execute([
+        ':id' => $editId
+    ]);
 
-        $editFamily = $stmt->fetch();
+    $editFamily = $stmt->fetch(PDO::FETCH_ASSOC);
 
-        if (!$editFamily) {
-            $error = 'The selected family was not found.';
-        }
+    if (!$editFamily && $error === '') {
+        $error = 'The selected family was not found.';
+    }
+
+    if ($editFamily && $formName === '') {
+        $formName = $editFamily['family_name'];
     }
 }
 
-// Get families and species counts
+// =============================================
+// GET FAMILY RECORDS
+// =============================================
+
 $stmt = $pdo->query("
     SELECT
         f.id,
@@ -235,16 +323,27 @@ $stmt = $pdo->query("
     ORDER BY f.family_name ASC
 ");
 
-$families = $stmt->fetchAll();
+$families = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+// =============================================
+// SUMMARY STATISTICS
+// =============================================
 
 $totalFamilies = count($families);
 
-$totalFamilySpecies = array_sum(
-    array_map(
-        static fn($family) => (int)$family['species_count'],
-        $families
-    )
-);
+$totalFamilySpecies = 0;
+$familiesWithSpecies = 0;
+
+foreach ($families as $family) {
+
+    $count = (int)$family['species_count'];
+
+    $totalFamilySpecies += $count;
+
+    if ($count > 0) {
+        $familiesWithSpecies++;
+    }
+}
 
 ?>
 
@@ -256,1009 +355,1449 @@ $totalFamilySpecies = array_sum(
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
+    <meta name="theme-color" content="#092C3E">
+
     <title>Manage Families | PinoyDex</title>
 
-    <style>
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
-        body {
-            font-family: Arial, Helvetica, sans-serif;
-            background: #f2f7fa;
-            color: #19394d;
-        }
-
-        /* SIDEBAR */
-
-        .sidebar {
-            width: 260px;
-            height: 100vh;
-            position: fixed;
-            top: 0;
-            left: 0;
-            padding: 30px 20px;
-            background: linear-gradient(180deg, #062b43, #073b5c);
-            color: white;
-            z-index: 100;
-            display: flex;
-            flex-direction: column;
-            overflow-y: auto;
-        }
-
-        .logo {
-            font-size: 29px;
-            font-weight: 800;
-            margin-bottom: 8px;
-            letter-spacing: -1px;
-        }
-
-        .logo span {
-            color: #12b8b0;
-        }
-
-        .sidebar-subtitle {
-            color: #91b7c9;
-            font-size: 11px;
-            margin-bottom: 40px;
-            line-height: 1.6;
-        }
-
-        .menu-label {
-            font-size: 11px;
-            color: #8daebd;
-            margin: 15px 0 12px;
-            text-transform: uppercase;
-            letter-spacing: 1.5px;
-            font-weight: bold;
-        }
-
-        .sidebar a {
-            display: flex;
-            align-items: center;
-            gap: 13px;
-            padding: 14px 15px;
-            margin-bottom: 7px;
-            border-radius: 8px;
-            color: #d6e8ef;
-            text-decoration: none;
-            font-size: 14px;
-            transition: all .3s ease;
-        }
-
-        .sidebar a .nav-icon {
-            width: 23px;
-            text-align: center;
-            font-size: 17px;
-        }
-
-        .sidebar a:hover,
-        .sidebar a.active {
-            background: linear-gradient(135deg, #087e9b, #12a8b0);
-            color: white;
-            transform: translateX(4px);
-        }
-
-        .sidebar-bottom {
-            margin-top: auto;
-            padding-top: 25px;
-            border-top: 1px solid rgba(255,255,255,.12);
-        }
-
-        /* MAIN CONTENT */
-
-        .main {
-            margin-left: 260px;
-            padding: 30px 38px;
-            min-height: 100vh;
-        }
-
-        /* TOPBAR */
-
-        .topbar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 20px;
-            margin-bottom: 30px;
-        }
-
-        .page-heading h1 {
-            font-size: 28px;
-            color: #073b5c;
-            margin-bottom: 8px;
-        }
-
-        .page-heading p {
-            color: #8195a1;
-            font-size: 14px;
-            line-height: 1.6;
-        }
-
-        .admin-profile {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            padding: 10px 16px;
-            background: white;
-            border: 1px solid #e5edf1;
-            border-radius: 10px;
-        }
-
-        .admin-avatar {
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            background: linear-gradient(135deg, #087e9b, #12b8b0);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-weight: bold;
-            font-size: 17px;
-        }
-
-        .admin-info strong {
-            display: block;
-            color: #073b5c;
-            font-size: 13px;
-        }
-
-        .admin-info span {
-            color: #8a9da7;
-            font-size: 11px;
-        }
-
-        /* PAGE BANNER */
-
-        .page-banner {
-            position: relative;
-            overflow: hidden;
-            padding: 30px 35px;
-            margin-bottom: 25px;
-            border-radius: 15px;
-            background:
-                linear-gradient(
-                    90deg,
-                    rgba(3, 35, 55, .93),
-                    rgba(3, 65, 85, .72)
-                ),
-                url("https://images.unsplash.com/photo-1546026423-cc4642628d2b?auto=format&fit=crop&w=1600&q=85");
-            background-size: cover;
-            background-position: center;
-            color: white;
-        }
-
-        .banner-label {
-            display: inline-block;
-            color: #8ef3e8;
-            font-size: 11px;
-            font-weight: bold;
-            letter-spacing: 2px;
-            margin-bottom: 12px;
-        }
-
-        .page-banner h2 {
-            font-size: 25px;
-            color: white;
-            margin-bottom: 10px;
-        }
-
-        .page-banner p {
-            color: #d9eef3;
-            font-size: 14px;
-            line-height: 1.8;
-            max-width: 650px;
-        }
-
-        /* SUMMARY */
-
-        .summary-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 20px;
-            margin-bottom: 25px;
-        }
-
-        .summary-card {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 15px;
-            padding: 23px 25px;
-            background: white;
-            border: 1px solid #e8eef2;
-            border-radius: 12px;
-            box-shadow: 0 4px 15px rgba(0, 40, 65, .035);
-            transition: all .3s ease;
-        }
-
-        .summary-card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 10px 25px rgba(0, 40, 65, .08);
-        }
-
-        .summary-info p {
-            color: #8295a0;
-            font-size: 13px;
-            margin-bottom: 8px;
-        }
-
-        .summary-info strong {
-            display: block;
-            color: #073b5c;
-            font-size: 30px;
-        }
-
-        .summary-icon {
-            width: 55px;
-            height: 55px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 12px;
-            background: #e0f8f5;
-            font-size: 25px;
-        }
-
-        .summary-icon.blue {
-            background: #e5f3fa;
-        }
-
-        /* CONTENT GRID */
-
-        .content-grid {
-            display: grid;
-            grid-template-columns: minmax(280px, .85fr) minmax(0, 1.5fr);
-            gap: 22px;
-            align-items: start;
-        }
-
-        .content-card {
-            background: white;
-            padding: 27px;
-            border-radius: 12px;
-            border: 1px solid #e8eef2;
-            box-shadow: 0 4px 15px rgba(0, 40, 65, .035);
-            min-width: 0;
-        }
-
-        .content-card h2 {
-            color: #073b5c;
-            font-size: 18px;
-            margin-bottom: 10px;
-        }
-
-        .card-description {
-            color: #8295a0;
-            font-size: 13px;
-            line-height: 1.7;
-            margin-bottom: 22px;
-        }
-
-        /* FORM */
-
-        .form-group {
-            margin-bottom: 18px;
-        }
-
-        .form-group label {
-            display: block;
-            color: #31566b;
-            font-size: 13px;
-            font-weight: bold;
-            margin-bottom: 9px;
-        }
-
-        .form-group input {
-            width: 100%;
-            padding: 13px 14px;
-            border: 1px solid #dce6eb;
-            border-radius: 8px;
-            font-size: 14px;
-            color: #19394d;
-            outline: none;
-            transition: .3s ease;
-        }
-
-        .form-group input:focus {
-            border-color: #12a8b0;
-            box-shadow: 0 0 0 3px rgba(18, 168, 176, .12);
-        }
-
-        .form-group input::placeholder {
-            color: #a2b2bb;
-        }
-
-        .submit-button {
-            width: 100%;
-            padding: 13px 18px;
-            border: none;
-            border-radius: 8px;
-            background: linear-gradient(135deg, #087e9b, #12a8b0);
-            color: white;
-            font-size: 13px;
-            font-weight: bold;
-            cursor: pointer;
-            transition: all .3s ease;
-        }
-
-        .submit-button:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 6px 15px rgba(8, 126, 155, .2);
-        }
-
-        .cancel-button {
-            display: block;
-            width: 100%;
-            padding: 12px;
-            margin-top: 10px;
-            border-radius: 8px;
-            background: #edf2f5;
-            color: #526b7a;
-            text-decoration: none;
-            text-align: center;
-            font-size: 13px;
-            font-weight: bold;
-            transition: .2s;
-        }
-
-        .cancel-button:hover {
-            background: #dce6eb;
-        }
-
-        /* NOTIFICATIONS */
-
-        .notice {
-            padding: 14px 17px;
-            background: #dcfce7;
-            color: #166534;
-            border: 1px solid #bbf7d0;
-            border-radius: 8px;
-            margin-bottom: 18px;
-            font-size: 13px;
-        }
-
-        .error-notice {
-            background: #fee2e2;
-            color: #991b1b;
-            border-color: #fecaca;
-        }
-
-        /* TABLE */
-
-        .table-heading {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 12px;
-            margin-bottom: 18px;
-        }
-
-        .table-heading h2 {
-            margin-bottom: 0;
-        }
-
-        .record-count {
-            background: #e0f8f5;
-            color: #087e83;
-            padding: 7px 11px;
-            border-radius: 20px;
-            font-size: 11px;
-            font-weight: bold;
-        }
-
-        .table-container {
-            overflow-x: auto;
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            min-width: 590px;
-        }
-
-        th,
-        td {
-            padding: 15px 12px;
-            text-align: left;
-            border-bottom: 1px solid #e8eef2;
-            font-size: 13px;
-        }
-
-        th {
-            background: #edf7fa;
-            color: #073b5c;
-            white-space: nowrap;
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: .5px;
-        }
-
-        tbody tr {
-            transition: background .2s ease;
-        }
-
-        tbody tr:nth-child(even) {
-            background: #fafcfd;
-        }
-
-        tbody tr:hover {
-            background: #eff8fa;
-        }
-
-        tbody tr:last-child td {
-            border-bottom: none;
-        }
-
-        .family-id {
-            color: #8295a0;
-            font-weight: bold;
-        }
-
-        .family-name {
-            color: #073b5c;
-            font-weight: bold;
-        }
-
-        .species-count {
-            display: inline-block;
-            min-width: 30px;
-            padding: 6px 10px;
-            text-align: center;
-            background: #e5f3fa;
-            color: #087e9b;
-            border-radius: 20px;
-            font-weight: bold;
-            font-size: 11px;
-        }
-
-        /* ACTION BUTTONS */
-
-        .action-buttons {
-            display: flex;
-            align-items: center;
-            gap: 7px;
-        }
-
-        .action-button {
-            display: inline-block;
-            padding: 8px 11px;
-            border: none;
-            border-radius: 6px;
-            font-size: 11px;
-            font-weight: bold;
-            text-decoration: none;
-            cursor: pointer;
-            transition: .2s;
-        }
-
-        .edit-button {
-            background: #fff3d6;
-            color: #946200;
-        }
-
-        .edit-button:hover {
-            background: #ffe5a3;
-        }
-
-        .delete-button {
-            background: #fee2e2;
-            color: #991b1b;
-        }
-
-        .delete-button:hover {
-            background: #fecaca;
-        }
-
-        .action-buttons form {
-            margin: 0;
-        }
-
-        /* EMPTY STATE */
-
-        .empty {
-            text-align: center;
-            padding: 35px 15px;
-            color: #8295a0;
-            font-size: 13px;
-        }
-
-        /* FOOTER */
-
-        .dashboard-footer {
-            margin-top: 35px;
-            padding: 20px 0;
-            border-top: 1px solid #e2ebef;
-            color: #91a3ad;
-            font-size: 12px;
-            text-align: center;
-        }
-
-        /* RESPONSIVE */
-
-        @media (max-width: 1150px) {
-            .content-grid {
-                grid-template-columns: 1fr;
-            }
-        }
-
-        @media (max-width: 750px) {
-
-            .sidebar {
-                position: relative;
-                width: 100%;
-                height: auto;
-                padding: 22px;
-            }
-
-            .sidebar-subtitle {
-                margin-bottom: 20px;
-            }
-
-            .sidebar a {
-                display: inline-flex;
-                width: auto;
-                margin-right: 5px;
-                padding: 11px;
-            }
-
-            .sidebar-bottom {
-                margin-top: 15px;
-            }
-
-            .main {
-                margin-left: 0;
-                padding: 22px 16px;
-            }
-
-            .page-banner {
-                padding: 27px 22px;
-            }
-
-            .page-banner h2 {
-                font-size: 22px;
-            }
-
-            .content-card {
-                padding: 22px;
-            }
-        }
-
-        @media (max-width: 480px) {
-
-            .topbar {
-                align-items: flex-start;
-            }
-
-            .page-heading h1 {
-                font-size: 24px;
-            }
-
-            .admin-profile {
-                width: 100%;
-            }
-
-            .summary-grid {
-                grid-template-columns: 1fr;
-            }
-        }
-
-    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+
+    <script src="https://unpkg.com/lucide@latest" defer></script>
+
+<style>
+
+/* =============================================
+   GLOBAL DESIGN
+============================================= */
+
+:root {
+    --navy: #092C3E;
+    --navy-light: #10465A;
+
+    --teal: #0D9488;
+    --teal-light: #14B8A6;
+    --aqua: #5EEAD4;
+
+    --background: #F1F6F8;
+    --white: #FFFFFF;
+
+    --text: #183747;
+    --muted: #8195A1;
+
+    --border: #E2EAF0;
+
+    --shadow: 0 5px 20px rgba(9,44,62,.05);
+
+    --sidebar-width: 255px;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background: var(--background);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    min-height: 100vh;
+}
+
+button,
+input {
+    font-family: inherit;
+}
+
+a {
+    text-decoration: none;
+}
+
+/* =============================================
+   SIDEBAR
+============================================= */
+
+.sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+
+    width: var(--sidebar-width);
+    height: 100vh;
+
+    padding: 27px 18px;
+
+    display: flex;
+    flex-direction: column;
+
+    background: linear-gradient(
+        180deg,
+        #092C3E 0%,
+        #0B3549 55%,
+        #10465A 100%
+    );
+
+    color: white;
+    z-index: 100;
+
+    overflow-y: auto;
+}
+
+/* PINOYDEX LOGO */
+
+.brand-logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    padding: 0 0 30px;
+
+    text-decoration: none;
+}
+
+.brand-icon {
+    width: 46px;
+    height: 46px;
+    min-width: 46px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    background: rgba(20,184,166,.14);
+    border: 1px solid rgba(94,234,212,.35);
+
+    border-radius: 12px;
+}
+
+.brand-icon svg {
+    width: 25px;
+    height: 25px;
+
+    color: #5EEAD4;
+    stroke-width: 2;
+}
+
+.brand-content h2 {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+
+    font-size: 23px;
+    font-weight: 800;
+    letter-spacing: -1px;
+    line-height: 1.2;
+
+    color: white;
+    margin-bottom: 5px;
+}
+
+.brand-content h2 span {
+    color: #5EEAD4;
+}
+
+.brand-content p {
+    color: #A6C6D2;
+
+    font-size: 8px;
+    font-weight: 700;
+
+    letter-spacing: 1.1px;
+    line-height: 1.4;
+}
+
+/* NAVIGATION */
+
+.menu-label {
+    margin: 15px 12px 11px;
+
+    color: #8DAEBB;
+    font-size: 10px;
+    font-weight: 800;
+
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+}
+
+.sidebar nav {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sidebar nav a,
+.sidebar-bottom a {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+
+    padding: 12px 14px;
+
+    color: #D1E4EC;
+    font-size: 12px;
+    font-weight: 600;
+
+    border-radius: 9px;
+    transition: .2s;
+}
+
+.sidebar nav a svg,
+.sidebar-bottom a svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+.sidebar nav a:hover,
+.sidebar-bottom a:hover {
+    background: rgba(255,255,255,.09);
+    color: white;
+}
+
+.sidebar nav a.active {
+    background: linear-gradient(
+        110deg,
+        #087E9B,
+        #0D9488
+    );
+
+    color: white;
+    box-shadow: 0 5px 15px rgba(0,0,0,.12);
+}
+
+.sidebar-bottom {
+    margin-top: auto;
+    padding-top: 22px;
+
+    border-top: 1px solid rgba(255,255,255,.12);
+}
+
+/* =============================================
+   MAIN CONTENT
+============================================= */
+
+.main {
+    margin-left: var(--sidebar-width);
+    min-height: 100vh;
+    padding: 32px 38px;
+}
+
+.main-container {
+    width: 100%;
+    max-width: 1450px;
+    margin: auto;
+}
+
+/* =============================================
+   TOPBAR
+============================================= */
+
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+
+    margin-bottom: 30px;
+}
+
+.page-heading h1 {
+    color: var(--navy);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 27px;
+    font-weight: 800;
+    margin-bottom: 7px;
+}
+
+.page-heading p {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.7;
+}
+
+.admin-profile {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+
+    padding: 9px 15px;
+
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+}
+
+.admin-avatar {
+    width: 39px;
+    height: 39px;
+
+    display: grid;
+    place-items: center;
+
+    background: linear-gradient(
+        135deg,
+        #0D9488,
+        #14B8A6
+    );
+
+    color: white;
+    border-radius: 50%;
+
+    font-weight: 800;
+}
+
+.admin-info strong {
+    display: block;
+    color: var(--navy);
+    font-size: 12px;
+}
+
+.admin-info span {
+    color: var(--muted);
+    font-size: 10px;
+}
+
+/* =============================================
+   PAGE INTRODUCTION
+============================================= */
+
+.page-intro {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+
+    padding: 19px 23px;
+    margin-bottom: 24px;
+
+    background: white;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--teal);
+
+    border-radius: 11px;
+    box-shadow: var(--shadow);
+}
+
+.intro-content h2 {
+    color: var(--navy);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 16px;
+    margin-bottom: 5px;
+}
+
+.intro-content p {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
+}
+
+.intro-icon {
+    width: 44px;
+    height: 44px;
+
+    display: grid;
+    place-items: center;
+
+    background: #DFF7F2;
+    color: var(--teal);
+
+    border-radius: 11px;
+    flex-shrink: 0;
+}
+
+.intro-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+/* =============================================
+   NOTIFICATIONS
+============================================= */
+
+.notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+
+    padding: 14px 16px;
+    margin-bottom: 18px;
+
+    background: #DCFCE7;
+    color: #166534;
+
+    border: 1px solid #BBF7D0;
+    border-radius: 9px;
+
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.notice svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+}
+
+.error-notice {
+    background: #FEF2F2;
+    color: #991B1B;
+    border-color: #FECACA;
+}
+
+/* =============================================
+   STATISTICS
+============================================= */
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 17px;
+
+    margin-bottom: 23px;
+}
+
+.stat-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+
+    padding: 22px;
+
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+
+    box-shadow: var(--shadow);
+    transition: .2s;
+}
+
+.stat-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 10px 25px rgba(9,44,62,.08);
+}
+
+.stat-label {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+
+.stat-number {
+    color: var(--navy);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 29px;
+    font-weight: 800;
+}
+
+.stat-icon {
+    width: 47px;
+    height: 47px;
+
+    display: grid;
+    place-items: center;
+
+    background: #E0F5F1;
+    color: var(--teal);
+
+    border-radius: 11px;
+}
+
+.stat-icon.blue {
+    background: #E5F1FA;
+    color: #1876A4;
+}
+
+.stat-icon.purple {
+    background: #F0EAFE;
+    color: #7955BD;
+}
+
+.stat-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+/* =============================================
+   CONTENT GRID
+============================================= */
+
+.content-grid {
+    display: grid;
+    grid-template-columns: minmax(260px,.85fr) minmax(0,1.65fr);
+    gap: 20px;
+
+    align-items: start;
+}
+
+.content-card {
+    min-width: 0;
+    padding: 24px;
+
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+
+    box-shadow: var(--shadow);
+}
+
+.card-header {
+    margin-bottom: 19px;
+}
+
+.card-header h2 {
+    color: var(--navy);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 16px;
+    font-weight: 800;
+    margin-bottom: 7px;
+}
+
+.card-header p {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
+}
+
+/* =============================================
+   FORM
+============================================= */
+
+.form-group {
+    margin-bottom: 18px;
+}
+
+.form-group label {
+    display: block;
+    color: #31566B;
+    font-size: 11px;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.form-group input {
+    width: 100%;
+    padding: 12px 13px;
+
+    background: #FAFCFD;
+
+    border: 1px solid #DCE6EB;
+    border-radius: 8px;
+
+    color: var(--text);
+    font-size: 12px;
+
+    outline: none;
+    transition: .2s;
+}
+
+.form-group input:focus {
+    background: white;
+    border-color: var(--teal);
+
+    box-shadow: 0 0 0 3px rgba(13,148,136,.10);
+}
+
+.form-group input::placeholder {
+    color: #A2B2BB;
+}
+
+.form-help {
+    display: block;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.6;
+    margin-top: 7px;
+}
+
+.form-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    padding: 12px 16px;
+
+    border: none;
+    border-radius: 8px;
+
+    font-size: 11px;
+    font-weight: 700;
+
+    text-decoration: none;
+    cursor: pointer;
+    transition: .2s;
+}
+
+.button svg {
+    width: 16px;
+    height: 16px;
+}
+
+.primary-button {
+    background: linear-gradient(
+        110deg,
+        #087E9B,
+        #0D9488
+    );
+
+    color: white;
+}
+
+.primary-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 15px rgba(13,148,136,.2);
+}
+
+.cancel-button {
+    background: #EDF2F5;
+    color: #526B7A;
+}
+
+.cancel-button:hover {
+    background: #DCE6EB;
+}
+
+/* =============================================
+   TABLE
+============================================= */
+
+.table-card {
+    min-width: 0;
+}
+
+.table-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+
+    margin-bottom: 8px;
+}
+
+.table-top .card-header {
+    margin-bottom: 0;
+}
+
+.record-count {
+    padding: 7px 11px;
+
+    background: #DFF7F2;
+    color: #087E75;
+
+    border-radius: 20px;
+
+    font-size: 9px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.table-description {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
+    margin-bottom: 18px;
+}
+
+.table-container {
+    width: 100%;
+    overflow-x: auto;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 550px;
+}
+
+th {
+    padding: 13px 12px;
+
+    background: #EDF7F8;
+    color: #345B6E;
+
+    text-align: left;
+
+    font-size: 9px;
+    font-weight: 800;
+
+    text-transform: uppercase;
+    letter-spacing: .6px;
+    white-space: nowrap;
+}
+
+td {
+    padding: 14px 12px;
+
+    border-bottom: 1px solid #EDF1F4;
+
+    color: #496272;
+    font-size: 11px;
+}
+
+tbody tr {
+    transition: .15s;
+}
+
+tbody tr:nth-child(even) {
+    background: #FAFCFD;
+}
+
+tbody tr:hover {
+    background: #F0F9F8;
+}
+
+tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.family-id {
+    color: #91A3AD;
+    font-weight: 700;
+}
+
+.family-name {
+    color: var(--navy);
+    font-weight: 700;
+}
+
+.species-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    min-width: 30px;
+    padding: 6px 10px;
+
+    background: #E5F1FA;
+    color: #1876A4;
+
+    border-radius: 20px;
+
+    font-size: 10px;
+    font-weight: 800;
+}
+
+/* =============================================
+   TABLE ACTIONS
+============================================= */
+
+.action-buttons {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.action-buttons form {
+    margin: 0;
+}
+
+.action-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+
+    padding: 7px 10px;
+
+    border: none;
+    border-radius: 6px;
+
+    font-size: 10px;
+    font-weight: 700;
+
+    text-decoration: none;
+    cursor: pointer;
+    transition: .2s;
+}
+
+.action-button svg {
+    width: 13px;
+    height: 13px;
+}
+
+.edit-button {
+    background: #FFF4D9;
+    color: #946200;
+}
+
+.edit-button:hover {
+    background: #FFE6A9;
+}
+
+.delete-button {
+    background: #FEE7E7;
+    color: #B42318;
+}
+
+.delete-button:hover {
+    background: #FECACA;
+}
+
+/* =============================================
+   EMPTY STATE
+============================================= */
+
+.empty-state {
+    padding: 45px 15px;
+    text-align: center;
+}
+
+.empty-state svg {
+    width: 36px;
+    height: 36px;
+    color: #A8BAC3;
+    margin-bottom: 12px;
+}
+
+.empty-state h3 {
+    color: var(--navy);
+    font-size: 13px;
+    margin-bottom: 7px;
+}
+
+.empty-state p {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
+}
+
+/* =============================================
+   FOOTER
+============================================= */
+
+.dashboard-footer {
+    margin-top: 30px;
+    padding: 20px 0;
+
+    border-top: 1px solid var(--border);
+
+    color: #91A3AD;
+    font-size: 10px;
+    text-align: center;
+}
+
+/* =============================================
+   RESPONSIVE
+============================================= */
+
+@media(max-width:1150px) {
+
+    .content-grid {
+        grid-template-columns: 1fr;
+    }
+
+}
+
+@media(max-width:900px) {
+
+    :root {
+        --sidebar-width: 220px;
+    }
+
+    .main {
+        padding: 27px 22px;
+    }
+
+    .stats-grid {
+        grid-template-columns: repeat(2,minmax(0,1fr));
+    }
+
+}
+
+@media(max-width:650px) {
+
+    .sidebar {
+        position: relative;
+        width: 100%;
+        height: auto;
+        padding: 18px;
+    }
+
+    .sidebar nav {
+        display: grid;
+        grid-template-columns: repeat(2,minmax(0,1fr));
+    }
+
+    .sidebar nav a,
+    .sidebar-bottom a {
+        padding: 11px;
+    }
+
+    .sidebar-bottom {
+        margin-top: 18px;
+    }
+
+    .main {
+        margin-left: 0;
+        padding: 22px 14px;
+    }
+
+    .topbar {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .admin-profile {
+        width: 100%;
+    }
+
+    .page-heading h1 {
+        font-size: 23px;
+    }
+
+    .content-card {
+        padding: 19px;
+    }
+
+}
+
+@media(max-width:420px) {
+
+    .stats-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .stat-card {
+        padding: 17px;
+    }
+
+    .page-intro {
+        padding: 16px;
+    }
+
+}
+
+@media(prefers-reduced-motion:reduce) {
+
+    *,
+    *::before,
+    *::after {
+        transition: none !important;
+    }
+
+}
+
+</style>
 
 </head>
 
 <body>
 
-    <!-- SIDEBAR -->
+<!-- =============================================
+     SIDEBAR
+============================================= -->
 
-    <aside class="sidebar">
+<aside class="sidebar">
 
-        <div class="logo">
-            Pinoy<span>Dex</span>
+    <!-- PINOYDEX BRAND LOGO -->
+
+    <a href="dashboard.php" class="brand-logo">
+
+        <div class="brand-icon">
+            <i data-lucide="fish"></i>
         </div>
 
-        <div class="sidebar-subtitle">
-            Reef Fish Database Administration
+        <div class="brand-content">
+
+            <h2>Pinoy<span>Dex</span></h2>
+
+            <p>
+                REEF FISH DATABASE<br>
+                ADMINISTRATION
+            </p>
+
         </div>
 
-        <p class="menu-label">Main Menu</p>
+    </a>
+
+    <p class="menu-label">MAIN MENU</p>
+
+    <nav>
 
         <a href="dashboard.php">
-            <span class="nav-icon">▦</span>
+            <i data-lucide="layout-dashboard"></i>
             Dashboard
         </a>
 
         <a href="species.php">
-            <span class="nav-icon">🐠</span>
+            <i data-lucide="fish"></i>
             Manage Species
         </a>
 
         <a href="families.php" class="active">
-            <span class="nav-icon">🧬</span>
+            <i data-lucide="dna"></i>
             Manage Families
         </a>
 
         <a href="regions.php">
-            <span class="nav-icon">🌊</span>
+            <i data-lucide="map-pin"></i>
             Manage Regions
         </a>
 
-        <div class="sidebar-bottom">
+    </nav>
 
-            <p class="menu-label">Website</p>
+    <div class="sidebar-bottom">
 
-            <a href="../index.php" target="_blank">
-                <span class="nav-icon">🌐</span>
-                View Website
-            </a>
+        <p class="menu-label">WEBSITE</p>
 
-            <a href="logout.php">
-                <span class="nav-icon">↪</span>
-                Logout
-            </a>
+        <a href="../index.php" target="_blank" rel="noopener noreferrer">
+            <i data-lucide="globe"></i>
+            View Website
+        </a>
+
+        <a href="logout.php">
+            <i data-lucide="log-out"></i>
+            Logout
+        </a>
+
+    </div>
+
+</aside>
+
+<!-- =============================================
+     MAIN CONTENT
+============================================= -->
+
+<main class="main">
+
+<div class="main-container">
+
+    <!-- TOPBAR -->
+
+    <header class="topbar">
+
+        <div class="page-heading">
+
+            <h1>Manage Families</h1>
+
+            <p>
+                Organize and maintain Philippine reef fish family classifications.
+            </p>
 
         </div>
 
-    </aside>
+        <div class="admin-profile">
 
-    <!-- MAIN CONTENT -->
+            <div class="admin-avatar">A</div>
 
-    <main class="main">
+            <div class="admin-info">
 
-        <!-- TOPBAR -->
+                <strong>Administrator</strong>
 
-        <header class="topbar">
-
-            <div class="page-heading">
-
-                <h1>Manage Families</h1>
-
-                <p>
-                    Organize and manage reef fish family classifications.
-                </p>
+                <span>System Administrator</span>
 
             </div>
 
-            <div class="admin-profile">
+        </div>
 
-                <div class="admin-avatar">
-                    A
-                </div>
+    </header>
 
-                <div class="admin-info">
-                    <strong>Admin</strong>
-                    <span>Administrator</span>
-                </div>
+    <!-- PAGE INTRODUCTION -->
 
-            </div>
+    <section class="page-intro">
 
-        </header>
+        <div class="intro-content">
 
-        <!-- PAGE BANNER -->
-
-        <section class="page-banner">
-
-            <span class="banner-label">
-                PHILIPPINE MARINE BIODIVERSITY
-            </span>
-
-            <h2>Family Management</h2>
+            <h2>Fish Family Classification</h2>
 
             <p>
-                Manage the scientific family classifications
-                of Philippine reef fish species and monitor
-                how many species belong to each family.
+                Register, update, and organize scientific fish families
+                used to classify Philippine reef fish species.
             </p>
 
-        </section>
+        </div>
 
-        <!-- NOTIFICATIONS -->
+        <div class="intro-icon">
+            <i data-lucide="dna"></i>
+        </div>
 
-        <?php if (isset($_GET['added'])): ?>
+    </section>
 
-            <div class="notice">
-                ✓ Family successfully added!
-            </div>
+    <!-- NOTIFICATIONS -->
 
-        <?php endif; ?>
+    <?php if (isset($_GET['added'])): ?>
 
-        <?php if (isset($_GET['updated'])): ?>
+        <div class="notice">
+            <i data-lucide="check-circle"></i>
+            Family successfully added.
+        </div>
 
-            <div class="notice">
-                ✓ Family successfully updated!
-            </div>
+    <?php endif; ?>
 
-        <?php endif; ?>
+    <?php if (isset($_GET['updated'])): ?>
 
-        <?php if (isset($_GET['deleted'])): ?>
+        <div class="notice">
+            <i data-lucide="check-circle"></i>
+            Family successfully updated.
+        </div>
 
-            <div class="notice">
-                ✓ Family successfully deleted!
-            </div>
+    <?php endif; ?>
 
-        <?php endif; ?>
+    <?php if (isset($_GET['deleted'])): ?>
 
-        <?php if ($error !== ''): ?>
+        <div class="notice">
+            <i data-lucide="check-circle"></i>
+            Family successfully deleted.
+        </div>
 
-            <div class="notice error-notice">
-                <?= escape($error) ?>
-            </div>
+    <?php endif; ?>
 
-        <?php endif; ?>
+    <?php if ($error !== ''): ?>
 
-        <!-- SUMMARY CARDS -->
+        <div class="notice error-notice">
+            <i data-lucide="alert-circle"></i>
+            <?= escape($error) ?>
+        </div>
 
-        <section class="summary-grid">
+    <?php endif; ?>
 
-            <div class="summary-card">
+    <!-- STATISTICS CARDS -->
 
-                <div class="summary-info">
+    <section class="stats-grid">
 
-                    <p>Total Registered Families</p>
+        <div class="stat-card">
 
-                    <strong>
-                        <?= number_format($totalFamilies) ?>
-                    </strong>
+            <div>
 
-                </div>
+                <p class="stat-label">
+                    Total Registered Families
+                </p>
 
-                <div class="summary-icon">
-                    🧬
-                </div>
-
-            </div>
-
-            <div class="summary-card">
-
-                <div class="summary-info">
-
-                    <p>Species Assigned to Families</p>
-
-                    <strong>
-                        <?= number_format($totalFamilySpecies) ?>
-                    </strong>
-
-                </div>
-
-                <div class="summary-icon blue">
-                    🐠
+                <div class="stat-number">
+                    <?= number_format($totalFamilies) ?>
                 </div>
 
             </div>
 
-        </section>
+            <div class="stat-icon">
+                <i data-lucide="dna"></i>
+            </div>
 
-        <!-- MAIN CONTENT GRID -->
+        </div>
 
-        <section class="content-grid">
+        <div class="stat-card">
 
-            <!-- ADD / EDIT FAMILY FORM -->
+            <div>
 
-            <div class="content-card">
+                <p class="stat-label">
+                    Species Assigned
+                </p>
+
+                <div class="stat-number">
+                    <?= number_format($totalFamilySpecies) ?>
+                </div>
+
+            </div>
+
+            <div class="stat-icon blue">
+                <i data-lucide="fish"></i>
+            </div>
+
+        </div>
+
+        <div class="stat-card">
+
+            <div>
+
+                <p class="stat-label">
+                    Families With Species
+                </p>
+
+                <div class="stat-number">
+                    <?= number_format($familiesWithSpecies) ?>
+                </div>
+
+            </div>
+
+            <div class="stat-icon purple">
+                <i data-lucide="layers"></i>
+            </div>
+
+        </div>
+
+    </section>
+
+    <!-- FORM AND TABLE -->
+
+    <section class="content-grid">
+
+        <!-- ADD / EDIT FAMILY FORM -->
+
+        <div class="content-card">
+
+            <div class="card-header">
 
                 <h2>
                     <?= $editFamily ? 'Edit Family' : 'Add New Family' ?>
                 </h2>
 
-                <p class="card-description">
-
+                <p>
                     <?= $editFamily
-                        ? 'Update the selected scientific family name.'
-                        : 'Enter a scientific family name to add a new classification to your database.' ?>
-
+                        ? 'Update the selected scientific family classification.'
+                        : 'Enter a scientific family name to register a new classification.'
+                    ?>
                 </p>
 
-                <form method="POST" action="families.php<?= $editFamily ? '?edit=' . (int)$editFamily['id'] : '' ?>">
+            </div>
+
+            <form
+                method="POST"
+                action="families.php<?= $editFamily ? '?edit=' . (int)$editFamily['id'] : '' ?>"
+            >
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="<?= escape($csrfToken) ?>"
+                >
+
+                <input
+                    type="hidden"
+                    name="action"
+                    value="<?= $editFamily ? 'update' : 'add' ?>"
+                >
+
+                <?php if ($editFamily): ?>
 
                     <input
                         type="hidden"
-                        name="csrf_token"
-                        value="<?= escape($csrfToken) ?>"
+                        name="family_id"
+                        value="<?= (int)$editFamily['id'] ?>"
                     >
+
+                <?php endif; ?>
+
+                <div class="form-group">
+
+                    <label for="family_name">
+                        Scientific Family Name
+                    </label>
 
                     <input
-                        type="hidden"
-                        name="action"
-                        value="<?= $editFamily ? 'update' : 'add' ?>"
+                        type="text"
+                        id="family_name"
+                        name="family_name"
+                        placeholder="Example: Acanthuridae"
+                        maxlength="150"
+                        value="<?= escape($formName) ?>"
+                        required
                     >
 
-                    <?php if ($editFamily): ?>
+                    <span class="form-help">
+                        Enter the accepted scientific family name.
+                        Maximum 150 characters.
+                    </span>
 
-                        <input
-                            type="hidden"
-                            name="family_id"
-                            value="<?= (int)$editFamily['id'] ?>"
-                        >
+                </div>
 
-                    <?php endif; ?>
+                <div class="form-buttons">
 
-                    <div class="form-group">
+                    <button type="submit" class="button primary-button">
 
-                        <label for="family_name">
-                            Family Name
-                        </label>
+                        <i data-lucide="<?= $editFamily ? 'save' : 'plus-circle' ?>"></i>
 
-                        <input
-                            type="text"
-                            id="family_name"
-                            name="family_name"
-                            placeholder="Example: Acanthuridae"
-                            maxlength="150"
-                            value="<?= escape($editFamily['family_name'] ?? '') ?>"
-                            required
-                        >
-
-                    </div>
-
-                    <button type="submit" class="submit-button">
-
-                        <?= $editFamily
-                            ? 'Save Changes'
-                            : '+ Add Family' ?>
+                        <?= $editFamily ? 'Save Changes' : 'Add Family' ?>
 
                     </button>
 
                     <?php if ($editFamily): ?>
 
-                        <a href="families.php" class="cancel-button">
+                        <a href="families.php" class="button cancel-button">
+
+                            <i data-lucide="x"></i>
+
                             Cancel Editing
+
                         </a>
 
                     <?php endif; ?>
 
-                </form>
+                </div>
 
-            </div>
+            </form>
 
-            <!-- FAMILY RECORDS -->
+        </div>
 
-            <div class="content-card">
+        <!-- FAMILY RECORDS TABLE -->
 
-                <div class="table-heading">
+        <div class="content-card table-card">
+
+            <div class="table-top">
+
+                <div class="card-header">
 
                     <h2>Family Records</h2>
 
-                    <span class="record-count">
-                        <?= number_format($totalFamilies) ?> RECORDS
-                    </span>
-
                 </div>
 
-                <p class="card-description">
-                    View, edit, and manage registered fish families
-                    and their corresponding species counts.
-                </p>
-
-                <div class="table-container">
-
-                    <?php if (!empty($families)): ?>
-
-                        <table>
-
-                            <thead>
-
-                                <tr>
-                                    <th>ID</th>
-                                    <th>Family Name</th>
-                                    <th>Species Count</th>
-                                    <th>Actions</th>
-                                </tr>
-
-                            </thead>
-
-                            <tbody>
-
-                                <?php foreach ($families as $family): ?>
-
-                                    <tr>
-
-                                        <td class="family-id">
-                                            <?= (int)$family['id'] ?>
-                                        </td>
-
-                                        <td class="family-name">
-                                            <?= escape($family['family_name']) ?>
-                                        </td>
-
-                                        <td>
-
-                                            <span class="species-count">
-                                                <?= (int)$family['species_count'] ?>
-                                            </span>
-
-                                        </td>
-
-                                        <td>
-
-                                            <div class="action-buttons">
-
-                                                <!-- EDIT -->
-
-                                                <a
-                                                    href="families.php?edit=<?= (int)$family['id'] ?>"
-                                                    class="action-button edit-button"
-                                                >
-                                                    Edit
-                                                </a>
-
-                                                <!-- DELETE -->
-
-                                                <form
-                                                    method="POST"
-                                                    action="families.php"
-                                                    onsubmit="return confirm('Are you sure you want to delete this family? Families with assigned species cannot be deleted.');"
-                                                >
-
-                                                    <input
-                                                        type="hidden"
-                                                        name="csrf_token"
-                                                        value="<?= escape($csrfToken) ?>"
-                                                    >
-
-                                                    <input
-                                                        type="hidden"
-                                                        name="action"
-                                                        value="delete"
-                                                    >
-
-                                                    <input
-                                                        type="hidden"
-                                                        name="family_id"
-                                                        value="<?= (int)$family['id'] ?>"
-                                                    >
-
-                                                    <button
-                                                        type="submit"
-                                                        class="action-button delete-button"
-                                                    >
-                                                        Delete
-                                                    </button>
-
-                                                </form>
-
-                                            </div>
-
-                                        </td>
-
-                                    </tr>
-
-                                <?php endforeach; ?>
-
-                            </tbody>
-
-                        </table>
-
-                    <?php else: ?>
-
-                        <div class="empty">
-                            No families found. Add your first family using the form.
-                        </div>
-
-                    <?php endif; ?>
-
-                </div>
+                <span class="record-count">
+                    <?= number_format($totalFamilies) ?> RECORDS
+                </span>
 
             </div>
 
-        </section>
+            <p class="table-description">
+                View, edit, and manage registered fish families
+                and their corresponding species counts.
+            </p>
 
-        <!-- FOOTER -->
+            <div class="table-container">
 
-        <footer class="dashboard-footer">
+                <?php if (!empty($families)): ?>
 
-            &copy; <?= date('Y') ?> PinoyDex Admin Dashboard.
-            Philippine Reef Fish Biodiversity Database.
+                    <table>
 
-        </footer>
+                        <thead>
 
-    </main>
+                            <tr>
+                                <th>ID</th>
+                                <th>Family Name</th>
+                                <th>Species</th>
+                                <th>Actions</th>
+                            </tr>
+
+                        </thead>
+
+                        <tbody>
+
+                            <?php foreach ($families as $family): ?>
+
+                                <tr>
+
+                                    <td class="family-id">
+                                        #<?= (int)$family['id'] ?>
+                                    </td>
+
+                                    <td class="family-name">
+                                        <?= escape($family['family_name']) ?>
+                                    </td>
+
+                                    <td>
+
+                                        <span class="species-count">
+                                            <?= number_format((int)$family['species_count']) ?>
+                                        </span>
+
+                                    </td>
+
+                                    <td>
+
+                                        <div class="action-buttons">
+
+                                            <a
+                                                href="families.php?edit=<?= (int)$family['id'] ?>"
+                                                class="action-button edit-button"
+                                            >
+
+                                                <i data-lucide="pencil"></i>
+                                                Edit
+
+                                            </a>
+
+                                            <form
+                                                method="POST"
+                                                action="families.php"
+                                                onsubmit="return confirm('Are you sure you want to delete this family? Families with assigned species cannot be deleted.');"
+                                            >
+
+                                                <input
+                                                    type="hidden"
+                                                    name="csrf_token"
+                                                    value="<?= escape($csrfToken) ?>"
+                                                >
+
+                                                <input
+                                                    type="hidden"
+                                                    name="action"
+                                                    value="delete"
+                                                >
+
+                                                <input
+                                                    type="hidden"
+                                                    name="family_id"
+                                                    value="<?= (int)$family['id'] ?>"
+                                                >
+
+                                                <button
+                                                    type="submit"
+                                                    class="action-button delete-button"
+                                                >
+
+                                                    <i data-lucide="trash-2"></i>
+                                                    Delete
+
+                                                </button>
+
+                                            </form>
+
+                                        </div>
+
+                                    </td>
+
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                        </tbody>
+
+                    </table>
+
+                <?php else: ?>
+
+                    <div class="empty-state">
+
+                        <i data-lucide="database"></i>
+
+                        <h3>No Family Records Found</h3>
+
+                        <p>
+                            Start by adding your first fish family
+                            using the form.
+                        </p>
+
+                    </div>
+
+                <?php endif; ?>
+
+            </div>
+
+        </div>
+
+    </section>
+
+    <!-- FOOTER -->
+
+    <footer class="dashboard-footer">
+
+        &copy; <?= date('Y') ?> PinoyDex.
+        Philippine Reef Fish Biodiversity Database.
+
+    </footer>
+
+</div>
+
+</main>
+
+<!-- INITIALIZE ICONS -->
+
+<script>
+
+document.addEventListener('DOMContentLoaded', function () {
+
+    if (window.lucide) {
+        window.lucide.createIcons();
+    }
+
+});
+
+</script>
 
 </body>
-
 </html>
